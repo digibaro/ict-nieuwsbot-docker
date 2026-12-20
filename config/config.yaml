@@ -50,7 +50,7 @@ grouping:
   # 17 groepen en miste juist NL+EN-koppels; besparing ~4 cent per weekly run.
   model: null
   effort: low
-  max_tokens: 8000
+  max_tokens: 16000
 
 # Bronlinks vóór publicatie controleren; 404/410 eruit (netwerkfouten: link blijft)
 linkcheck:

@@ -49,7 +49,7 @@ class GroupingSettings(BaseModel):
     enabled: bool = True
     model: str | None = None          # None = claude.model
     effort: Literal["low", "medium", "high", "xhigh", "max"] = "low"
-    max_tokens: int = 8000
+    max_tokens: int = 16000
 
 
 class LinkCheckSettings(BaseModel):

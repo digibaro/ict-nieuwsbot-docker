@@ -261,3 +261,18 @@ def test_upload_media_missing_file(tmp_path):
     from nieuwsbot.publish import upload_media
     with pytest.raises(PublishError, match="niet gevonden"):
         upload_media(tmp_path / "nee.png", wp_settings(), SECRETS)
+
+
+def test_waf_403_has_clear_message():
+    def handler(request):
+        if request.url.path.endswith("/posts"):
+            return httpx.Response(403, text="<html>ERROR 403 - Forbidden! Powered by ISPConfig</html>")
+        if request.method == "GET":
+            return httpx.Response(200, json=[{"id": 1, "name": "ICT-nieuws"},
+                                             {"id": 2, "name": "ICT"}, {"id": 3, "name": "nieuws"}])
+        return httpx.Response(201, json={"id": 9})
+
+    with pytest.raises(PublishError, match="firewall van de webserver") as exc:
+        publish(summary(tags=()), "<p/>", wp_settings(), SECRETS,
+                transport=httpx.MockTransport(handler))
+    assert "WP_APP_PASSWORD" not in str(exc.value)

@@ -77,7 +77,7 @@ def test_weekly_highlights_and_rest():
     assert html.count("<h2 id=\"onderwerp-") == 5
     assert '<h2 id="verder-in-het-nieuws">Verder in het nieuws</h2>' in html
     assert html.count("<li><strong>") == 3
-    assert '<li><strong>Kop 6</strong>: Tekst 6. <span class="bronnen">(<a href="https://a/6"' in html
+    assert '<li><strong>Kop 6</strong>: Tekst 6. <span class="bronnen">— <a href="https://a/6"' in html
     assert '<a href="#verder-in-het-nieuws">Verder in het nieuws</a>' in html
     assert '<a href="#onderwerp-6">' not in html
 
@@ -102,3 +102,15 @@ def test_make_title():
     assert make_title("Cisco: kritiek lek misbruikt", daily, d) == "Dagoverzicht 20/12: Cisco: kritiek lek misbruikt"
     daily.layout.title_date_format = "%d-%m-%Y"
     assert make_title("X", daily, d) == "Dagoverzicht 20-12-2026: X"
+
+
+def test_no_newlines_and_no_paren_links_for_waf():
+    """Regeleinden en '(<a' in een span laten de webserver-firewall blokkeren."""
+    from nieuwsbot.config import Settings
+    s = Samenvatting(titel="T", inleiding="Regel een\nregel twee", tags=[], onderwerpen=[
+        {"kop": f"Bpost legt\nverzending stil {i}", "samenvatting": "post stil\n\nnog iets",
+         "bronlinks": [{"naam": "A", "url": f"https://a/{i}"}]} for i in range(8)])
+    html = render_html(s, Settings(frequency="weekly"))
+    assert "\n" not in html
+    assert "(<a" not in html
+    assert "Regel een regel twee" in html and "post stil nog iets" in html

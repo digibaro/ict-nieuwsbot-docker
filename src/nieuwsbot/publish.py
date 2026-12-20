@@ -55,6 +55,12 @@ class WordPressClient:
             resp = self.http.request(method, path, **kw)
         except httpx.HTTPError as exc:
             raise PublishError(f"WordPress onbereikbaar ({method} {path}): {exc}") from exc
+        if auth_errors and resp.status_code == 403 and not _json(resp).get("code"):
+            raise PublishError(
+                f"Verzoek geblokkeerd door de firewall van de webserver (403 zonder "
+                f"WordPress-foutcode) bij {method} {path}. Dit is geen inlogprobleem: "
+                "een beveiligingsregel (bijv. ModSecurity) keurt de inhoud af."
+            )
         if auth_errors and resp.status_code in (401, 403):
             raise PublishError(
                 f"WordPress weigert toegang ({resp.status_code}{_wp_error(resp)}) bij "
