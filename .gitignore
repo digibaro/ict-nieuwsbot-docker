@@ -1,0 +1,14 @@
+# Geheimen en lokale data
+.env
+data/
+logs/
+output/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+build/
+dist/

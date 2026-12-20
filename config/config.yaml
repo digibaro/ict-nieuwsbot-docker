@@ -1,0 +1,64 @@
+# Algemene instellingen voor ict-nieuwsbot.
+
+# daily of weekly (te overschrijven met --frequency)
+frequency: daily
+
+# Hoeveel uur terug items worden meegenomen, per frequentie
+lookback_hours:
+  daily: 24
+  weekly: 168
+
+# Maximaal aantal onderwerpen in één bericht
+max_items:
+  daily: 8
+  weekly: 12
+
+# Selectie
+selection:
+  # rapidfuzz token_set_ratio; vanaf deze score gelden titels als hetzelfde onderwerp
+  similarity_threshold: 80
+  # Extra score per extra bron die over hetzelfde onderwerp schrijft
+  extra_source_bonus: 0.5
+
+fetch:
+  timeout_seconds: 20
+  user_agent: "ict-nieuwsbot/0.1"
+
+claude:
+  model: claude-opus-5-5
+  effort: medium
+  max_tokens: 16000
+  # Server-side fallback naar een ander model als een verzoek wordt geweigerd
+  fallbacks: true
+
+wordpress:
+  status: draft          # draft | publish | pending | private
+  category: ICT-nieuws
+  tags:
+    - ICT
+    - nieuws
+  timeout_seconds: 30
+
+# Vaktermen die Claude niet vertaalt
+keep_english_terms:
+  - cloud
+  - ransomware
+  - phishing
+  - open source
+  - machine learning
+  - large language model
+  - zero-day
+  - patch
+  - framework
+  - API
+  - SaaS
+  - DevOps
+  - chip
+  - smartphone
+  - data center
+
+paths:
+  database: data/nieuwsbot.db
+  logs: logs
+  output: output
+  prompt: prompts/samenvatting.md

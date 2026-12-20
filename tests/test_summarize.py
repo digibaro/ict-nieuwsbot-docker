@@ -1,0 +1,178 @@
+import json
+from datetime import date, datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from nieuwsbot.config import Paths, Settings
+from nieuwsbot.models import Cluster, FeedItem
+from nieuwsbot.summarize import (
+    FALLBACK_BETA,
+    SummarizeError,
+    build_system_prompt,
+    summarize,
+)
+
+ROOT = Path(__file__).parent.parent
+T = datetime(2026, 12, 20, 8, 0, tzinfo=timezone.utc)
+
+
+def fi(source, title, url):
+    return FeedItem(source=source, title=title, url=url, published=T, summary="tekst")
+
+
+CLUSTERS = [
+    Cluster(items=[fi("A", "Exchange zero-day", "https://a/1"),
+                   fi("B", "Exchange zero-day patched", "https://b/1")]),
+    Cluster(items=[fi("A", "Nvidia chip", "https://a/2")]),
+]
+
+
+def settings(**kw):
+    return Settings(
+        keep_english_terms=["cloud", "zero-day"],
+        paths=Paths(prompt=ROOT / "prompts" / "samenvatting.md"),
+        **kw,
+    )
+
+
+def text_response(text, stop_reason="end_turn"):
+    return SimpleNamespace(
+        stop_reason=stop_reason,
+        content=[SimpleNamespace(type="thinking", thinking=""),
+                 SimpleNamespace(type="text", text=text)],
+        usage=SimpleNamespace(input_tokens=100, output_tokens=50),
+    )
+
+
+class FakeClient:
+    """Neemt de rol van anthropic.Anthropic over; geeft vooraf ingestelde antwoorden."""
+
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.calls = []
+        self.beta = SimpleNamespace(messages=SimpleNamespace(create=self._create))
+
+    def _create(self, **kwargs):
+        self.calls.append(kwargs)
+        return self.responses.pop(0)
+
+
+@pytest.fixture
+def good_json(fixtures_dir):
+    return (fixtures_dir / "claude_antwoord.json").read_text(encoding="utf-8")
+
+
+def test_success_single_call(good_json):
+    client = FakeClient([text_response(good_json)])
+    result = summarize(CLUSTERS, settings(), client, today=date(2026, 12, 20))
+    assert len(client.calls) == 1
+    assert result.titel.startswith("ICT-nieuws")
+    assert len(result.onderwerpen) == 2
+
+    call = client.calls[0]
+    assert call["model"] == "claude-opus-5-5"
+    assert call["output_config"]["effort"] == "medium"
+    assert call["output_config"]["format"]["type"] == "json_schema"
+    assert call["betas"] == [FALLBACK_BETA]
+    assert call["fallbacks"] == "default"
+    user = call["messages"][0]["content"]
+    assert "https://b/1" in user and "2026-12-20" in user
+
+
+def test_system_prompt_contains_rules():
+    prompt = build_system_prompt(
+        (ROOT / "prompts" / "samenvatting.md").read_text(encoding="utf-8"), settings()
+    )
+    assert "cloud, zero-day" in prompt
+    assert "dagelijks" in prompt
+    assert "{{" not in prompt
+    for eis in ("Nederlands", "zakelijke", "eigen woorden", "één zin", "bronlink"):
+        assert eis in prompt
+
+
+def test_retry_once_on_invalid_json(good_json):
+    client = FakeClient([text_response("{kapot"), text_response(good_json)])
+    result = summarize(CLUSTERS, settings(), client)
+    assert len(client.calls) == 2
+    assert "vorige antwoord was ongeldig" in client.calls[1]["messages"][0]["content"]
+    assert len(result.onderwerpen) == 2
+
+
+def test_gives_up_after_two_invalid():
+    client = FakeClient([text_response("{kapot"), text_response('{"titel": "x"}')])
+    with pytest.raises(SummarizeError, match="2 pogingen"):
+        summarize(CLUSTERS, settings(), client)
+    assert len(client.calls) == 2
+
+
+def test_refusal_is_not_retried():
+    resp = text_response("", stop_reason="refusal")
+    resp.stop_details = SimpleNamespace(category="cyber")
+    client = FakeClient([resp])
+    with pytest.raises(SummarizeError, match="weigerde"):
+        summarize(CLUSTERS, settings(), client)
+    assert len(client.calls) == 1
+
+
+def test_max_tokens_triggers_retry(good_json):
+    client = FakeClient([text_response('{"titel":', stop_reason="max_tokens"),
+                         text_response(good_json)])
+    summarize(CLUSTERS, settings(), client)
+    assert len(client.calls) == 2
+
+
+def test_invented_links_removed(good_json):
+    data = json.loads(good_json)
+    data["onderwerpen"][0]["bronlinks"].append({"naam": "X", "url": "https://verzonnen/1"})
+    data["onderwerpen"][1]["bronlinks"] = [{"naam": "X", "url": "https://verzonnen/2"}]
+    client = FakeClient([text_response(json.dumps(data))])
+    result = summarize(CLUSTERS, settings(), client)
+    assert len(result.onderwerpen) == 1
+    assert [b.url for b in result.onderwerpen[0].bronlinks] == ["https://a/1", "https://b/1"]
+
+
+def test_no_fallbacks_when_disabled(good_json):
+    s = settings()
+    s.claude.fallbacks = False
+    client = FakeClient([text_response(good_json)])
+    summarize(CLUSTERS, s, client)
+    assert "fallbacks" not in client.calls[0]
+    assert "betas" not in client.calls[0]
+
+
+def test_empty_clusters():
+    with pytest.raises(SummarizeError):
+        summarize([], settings(), FakeClient([]))
+
+
+def test_real_sdk_with_mocked_http(good_json):
+    """Echte SDK-client, gemockte HTTP: controleert request-opbouw en parsing."""
+    import anthropic
+    import httpx2 as httpx  # SDK 2.x gebruikt httpx2 (afhankelijkheid van anthropic)
+
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["path"] = request.url.path
+        seen["headers"] = dict(request.headers)
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json={
+            "id": "msg_test", "type": "message", "role": "assistant",
+            "model": "claude-opus-5-5", "stop_reason": "end_turn", "stop_sequence": None,
+            "content": [{"type": "text", "text": good_json}],
+            "usage": {"input_tokens": 10, "output_tokens": 20},
+        })
+
+    client = anthropic.Anthropic(
+        api_key="sk-test", max_retries=0,
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    result = summarize(CLUSTERS, settings(), client)
+    assert len(result.onderwerpen) == 2
+    assert seen["path"] == "/v1/messages"
+    assert FALLBACK_BETA in seen["headers"]["anthropic-beta"]
+    body = seen["body"]
+    assert body["fallbacks"] == "default"
+    assert body["output_config"]["format"]["schema"]["additionalProperties"] is False

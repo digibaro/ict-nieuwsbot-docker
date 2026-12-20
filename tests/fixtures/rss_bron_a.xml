@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Bron A</title>
+    <link>https://bron-a.example/</link>
+    <description>Voorbeeldfeed A</description>
+    <item>
+      <title>Microsoft patcht actief misbruikte zero-day in Exchange</title>
+      <link>https://bron-a.example/nieuws/exchange-zero-day?utm_source=rss&amp;utm_medium=feed</link>
+      <description><![CDATA[<p>Microsoft heeft een <b>noodpatch</b> uitgebracht voor een kwetsbaarheid in Exchange Server.</p>]]></description>
+      <pubDate>Sun, 20 Dec 2026 08:00:00 +0000</pubDate>
+    </item>
+    <item>
+      <title>Nvidia kondigt nieuwe datacenterchip aan</title>
+      <link>https://bron-a.example/nieuws/nvidia-chip</link>
+      <description>Nvidia presenteert een nieuwe generatie AI-chips voor datacenters.</description>
+      <pubDate>Sat, 19 Dec 2026 20:00:00 +0000</pubDate>
+    </item>
+    <item>
+      <title>Oud bericht van vorige week</title>
+      <link>https://bron-a.example/nieuws/oud</link>
+      <description>Dit valt buiten het dagelijkse venster.</description>
+      <pubDate>Sat, 12 Dec 2026 10:00:00 +0000</pubDate>
+    </item>
+    <item>
+      <title>Bericht zonder datum</title>
+      <link>https://bron-a.example/nieuws/zonder-datum</link>
+      <description>Geen pubDate.</description>
+    </item>
+  </channel>
+</rss>

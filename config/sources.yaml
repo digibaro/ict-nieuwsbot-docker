@@ -1,0 +1,27 @@
+# Nieuwsbronnen. weight: hoe zwaar de bron telt bij het scoren (1.0 = normaal).
+sources:
+  - name: Tweakers
+    url: https://tweakers.net/feeds/nieuws.xml
+    weight: 1.2
+  - name: Computable
+    url: https://www.computable.nl/feed/
+    weight: 1.0
+  # AG Connect: geen werkende RSS-URL gevonden (dec 2026); aanzetten zodra bekend.
+  # - name: AG Connect
+  #   url: https://www.agconnect.nl/...
+  #   weight: 1.0
+  - name: Security.NL
+    url: https://www.security.nl/rss/headlines.xml
+    weight: 1.0
+  - name: The Register
+    url: https://www.theregister.com/headlines.atom
+    weight: 1.0
+  - name: Ars Technica
+    url: https://feeds.arstechnica.com/arstechnica/technology-lab
+    weight: 1.0
+  - name: The Verge
+    url: https://www.theverge.com/rss/index.xml
+    weight: 0.9
+  - name: Bleeping Computer
+    url: https://www.bleepingcomputer.com/feed/
+    weight: 1.0

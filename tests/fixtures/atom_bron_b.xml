@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Bron B</title>
+  <id>urn:bron-b</id>
+  <updated>2026-12-20T09:00:00Z</updated>
+  <entry>
+    <title>Microsoft patches actively exploited Exchange zero-day</title>
+    <link href="https://bron-b.example/2026/12/20/exchange-zero-day/"/>
+    <id>urn:bron-b:1</id>
+    <updated>2026-12-20T09:00:00Z</updated>
+    <summary>Microsoft released an out-of-band fix for Exchange Server.</summary>
+  </entry>
+  <entry>
+    <title>EU agrees on new cloud sovereignty rules</title>
+    <link href="https://bron-b.example/2026/12/19/eu-cloud/"/>
+    <id>urn:bron-b:2</id>
+    <updated>2026-12-19T15:30:00Z</updated>
+    <summary>The EU reached a deal on cloud certification.</summary>
+  </entry>
+  <entry>
+    <title>Old Atom entry</title>
+    <link href="https://bron-b.example/2026/12/01/old/"/>
+    <id>urn:bron-b:3</id>
+    <updated>2026-12-01T15:30:00Z</updated>
+    <summary>Too old for daily, fine for weekly? No, older than 7 days.</summary>
+  </entry>
+  <entry>
+    <title>Ransomware hits Dutch municipality</title>
+    <link href="https://bron-b.example/2026/12/16/ransomware/"/>
+    <id>urn:bron-b:4</id>
+    <updated>2026-12-16T12:00:00Z</updated>
+    <summary>Within the weekly window only.</summary>
+  </entry>
+</feed>

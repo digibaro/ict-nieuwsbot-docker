@@ -1,0 +1,22 @@
+{
+  "titel": "ICT-nieuws van 20 december 2026",
+  "inleiding": "Microsoft dicht een actief misbruikt lek in Exchange en Nvidia presenteert een nieuwe chip voor datacenters.",
+  "onderwerpen": [
+    {
+      "kop": "Microsoft dicht actief misbruikte zero-day in Exchange",
+      "samenvatting": "Microsoft heeft buiten de vaste cyclus een patch uitgebracht voor Exchange Server. Beheerders wordt aangeraden de update direct te installeren.",
+      "bronlinks": [
+        {"naam": "A", "url": "https://a/1"},
+        {"naam": "B", "url": "https://b/1"}
+      ]
+    },
+    {
+      "kop": "Nvidia toont nieuwe datacenterchip",
+      "samenvatting": "Nvidia heeft een nieuwe generatie chips voor AI-toepassingen in datacenters aangekondigd.",
+      "bronlinks": [
+        {"naam": "A", "url": "https://a/2"}
+      ]
+    }
+  ],
+  "tags": ["security", "Microsoft", "Nvidia"]
+}

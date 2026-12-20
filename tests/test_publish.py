@@ -1,0 +1,150 @@
+import base64
+import html
+import json
+
+import httpx
+import pytest
+
+from nieuwsbot.config import ConfigError, Secrets, Settings
+from nieuwsbot.models import Samenvatting
+from nieuwsbot.publish import PublishError, merge_tags, publish
+
+def wp_settings() -> Settings:
+    s = Settings()
+    s.wordpress.category = "ICT-nieuws"
+    s.wordpress.tags = ["ICT", "nieuws"]
+    return s
+
+
+SECRETS = Secrets(
+    wp_url="https://wp.example.nl", wp_user="bot", wp_app_password="abcd efgh ijkl"
+)
+
+
+class FakeWordPress:
+    """Minimale nabootsing van /wp-json/wp/v2 voor categorieën, tags en posts."""
+
+    def __init__(self):
+        self.terms = {
+            "categories": [{"id": 5, "name": "ICT-nieuws"}],
+            "tags": [{"id": 11, "name": "ICT"}, {"id": 12, "name": "Security &amp; Privacy"}],
+        }
+        self.next_id = 100
+        self.posts = []
+        self.requests = []
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        expected = "Basic " + base64.b64encode(b"bot:abcd efgh ijkl").decode()
+        if request.headers.get("authorization") != expected:
+            return httpx.Response(401, json={"code": "rest_not_logged_in"})
+        path = request.url.path.removeprefix("/wp-json/wp/v2/")
+        if path in self.terms and request.method == "GET":
+            q = request.url.params.get("search", "").lower()
+            return httpx.Response(
+                200, json=[t for t in self.terms[path] if q in html.unescape(t["name"]).lower()]
+            )
+        if path in self.terms and request.method == "POST":
+            name = json.loads(request.content)["name"]
+            self.next_id += 1
+            self.terms[path].append({"id": self.next_id, "name": name})
+            return httpx.Response(201, json={"id": self.next_id, "name": name})
+        if path == "posts" and request.method == "POST":
+            body = json.loads(request.content)
+            self.posts.append(body)
+            return httpx.Response(201, json={"id": 999, "status": body["status"],
+                                             "link": "https://wp.example.nl/?p=999"})
+        return httpx.Response(404)
+
+
+def summary(tags=("security", "Security & Privacy", "ict")):
+    return Samenvatting(
+        titel="ICT-nieuws", inleiding="Inleiding",
+        onderwerpen=[{"kop": "K", "samenvatting": "S",
+                      "bronlinks": [{"naam": "A", "url": "https://a/1"}]}],
+        tags=list(tags),
+    )
+
+
+def test_publish_finds_and_creates_terms():
+    wp = FakeWordPress()
+    result = publish(summary(), "<p>x</p>", wp_settings(), SECRETS,
+                     transport=httpx.MockTransport(wp.handler))
+    assert result == {"id": 999, "status": "draft", "link": "https://wp.example.nl/?p=999"}
+    post = wp.posts[0]
+    assert post["status"] == "draft"
+    assert post["title"] == "ICT-nieuws"
+    assert post["content"] == "<p>x</p>"
+    assert post["categories"] == [5]                       # bestaande categorie
+    tag_names = {t["id"]: t["name"] for t in wp.terms["tags"]}
+    assert [tag_names[i] for i in post["tags"]] == [
+        "ICT", "nieuws", "security", "Security &amp; Privacy"
+    ]
+    # 'ICT' bestond al (11), 'Security & Privacy' ook (12, HTML-escaped naam)
+    assert 11 in post["tags"] and 12 in post["tags"]
+    assert all(r.url.path.startswith("/wp-json/wp/v2/") for r in wp.requests)
+
+
+def test_creates_missing_category():
+    wp = FakeWordPress()
+    s = wp_settings()
+    s.wordpress.category = "Nieuwe categorie"
+    publish(summary(), "<p>x</p>", s, SECRETS, transport=httpx.MockTransport(wp.handler))
+    assert wp.terms["categories"][-1]["name"] == "Nieuwe categorie"
+    assert wp.posts[0]["categories"] == [wp.terms["categories"][-1]["id"]]
+
+
+def test_status_from_config():
+    wp = FakeWordPress()
+    s = Settings()
+    s.wordpress.status = "publish"
+    publish(summary(), "<p>x</p>", s, SECRETS, transport=httpx.MockTransport(wp.handler))
+    assert wp.posts[0]["status"] == "publish"
+
+
+def test_term_exists_response():
+    def handler(request):
+        path = request.url.path
+        if path.endswith("/tags") and request.method == "GET":
+            return httpx.Response(200, json=[])
+        if path.endswith("/tags") and request.method == "POST":
+            return httpx.Response(400, json={"code": "term_exists", "data": {"term_id": 77}})
+        if path.endswith("/posts"):
+            return httpx.Response(201, json={"id": 1, "status": "draft", "link": "x"})
+        return httpx.Response(200, json=[{"id": 5, "name": "ICT-nieuws"}])
+
+    s = Settings()
+    s.wordpress.tags = ["dubbel"]
+    publish(summary(tags=()), "<p/>", s, SECRETS, transport=httpx.MockTransport(handler))
+
+
+def test_auth_error_is_clear():
+    bad = Secrets(wp_url="https://wp.example.nl", wp_user="bot", wp_app_password="fout")
+    wp = FakeWordPress()
+    with pytest.raises(PublishError, match="WP_APP_PASSWORD") as exc:
+        publish(summary(), "<p/>", Settings(), bad, transport=httpx.MockTransport(wp.handler))
+    assert "fout" not in str(exc.value).replace("WP_APP_PASSWORD", "")
+
+
+def test_post_failure():
+    def handler(request):
+        if request.url.path.endswith("/posts"):
+            return httpx.Response(500, text="kapot")
+        if request.method == "GET":
+            return httpx.Response(200, json=[{"id": 1, "name": "ICT-nieuws"},
+                                             {"id": 2, "name": "ICT"},
+                                             {"id": 3, "name": "nieuws"}])
+        return httpx.Response(201, json={"id": 9})
+
+    with pytest.raises(PublishError, match="500"):
+        publish(summary(tags=()), "<p/>", Settings(), SECRETS,
+                transport=httpx.MockTransport(handler))
+
+
+def test_missing_secrets():
+    with pytest.raises(ConfigError, match="WP_URL"):
+        publish(summary(), "<p/>", Settings(), Secrets())
+
+
+def test_merge_tags():
+    assert merge_tags(["ICT", "nieuws"], ["ict", "Cloud", " ", "cloud"]) == ["ICT", "nieuws", "Cloud"]

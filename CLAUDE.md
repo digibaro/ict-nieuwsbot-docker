@@ -1,0 +1,78 @@
+# ict-nieuwsbot
+
+Python-tool die dagelijks of wekelijks ICT-nieuws ophaalt uit RSS/Atom-feeds,
+het met de Claude API samenvat en vertaalt naar het Nederlands, en als bericht
+op WordPress plaatst.
+
+## Projectregels
+
+### Werkwijze
+- Grotere wijzigingen: eerst een plan, laten goedkeuren, dan pas code.
+- Stap voor stap bouwen; na elke stap `pytest` draaien.
+
+### Techniek
+- Python 3.11+, `pyproject.toml`, src-layout (`src/nieuwsbot/`), pytest.
+- Toegestane bibliotheken: feedparser, httpx, anthropic, pydantic, pyyaml,
+  python-dotenv, rapidfuzz (en pytest voor tests). **Geen andere zonder overleg.**
+- Instellingen uit `config/config.yaml` en `config/sources.yaml`;
+  geheimen uitsluitend uit `.env` (sjabloon: `.env.example`).
+- `.env`, `data/`, `logs/` en `output/` staan in `.gitignore`.
+
+### Pijplijn (elke stap een eigen module in `src/nieuwsbot/`)
+1. `fetch.py`: alle feeds uit `sources.yaml`; alleen items binnen
+   `lookback_hours` (24 bij daily, 168 bij weekly). Een falende feed wordt
+   gelogd en overgeslagen; de run gaat door.
+2. `store.py`: SQLite in `data/nieuwsbot.db` met verwerkte URL's en runs.
+   URL's worden pas als verwerkt opgeslagen na een geslaagde publicatie.
+3. `select.py`: bekende URL's overslaan, items over hetzelfde onderwerp
+   samenvoegen (rapidfuzz op titel), scoren op bronweging en aantal bronnen,
+   top `max_items` kiezen.
+4. `summarize.py`: één call naar de Claude API met `prompts/samenvatting.md`.
+   Antwoord als JSON, gevalideerd met pydantic (`models.Samenvatting`:
+   titel, inleiding, onderwerpen [kop, samenvatting, bronlinks], tags).
+   Bij ongeldige JSON één keer opnieuw proberen. Bronlinks moeten in de invoer
+   voorkomen.
+5. `render.py`: JSON naar WordPress-HTML (`<h2>` per onderwerp, bronlinks
+   onder elk onderwerp). Alle tekst escapen.
+6. `publish.py`: `POST /wp-json/wp/v2/posts` met applicatiewachtwoord
+   (basic auth); status, categorie en tags uit config; categorie en tags
+   zoeken of aanmaken via de REST API.
+7. `main.py`: CLI `nieuwsbot run [--dry-run] [--frequency daily|weekly]`.
+   `--dry-run` post niets en schrijft de HTML naar `output/`.
+
+### Prompt-eisen (prompts/samenvatting.md)
+Nederlands, zakelijke toon, eigen woorden, geen letterlijke citaten langer dan
+één zin, altijd bronvermelding met link, vaktermen uit `keep_english_terms`
+niet vertalen.
+
+### Kwaliteit en veiligheid
+- Logging naar `logs/` en console; duidelijke foutmelding als een sleutel
+  ontbreekt.
+- Tests gebruiken opgenomen voorbeeldfeeds (`tests/fixtures/`) en een
+  gemockte Claude- en WordPress-API. **Tests doen nooit echte netwerkcalls**
+  (afgedwongen in `tests/conftest.py`).
+- Standaard WordPress-status: `draft`.
+- **Nooit sleutels loggen of committen.** Geheimen als `SecretStr`; de
+  logfilter maskeert ze.
+
+## Ontwikkelen
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -e ".[dev]"
+.venv/bin/pytest
+```
+
+## Gebruik
+
+```bash
+cp .env.example .env          # en invullen
+.venv/bin/nieuwsbot run --dry-run              # HTML naar output/, niets gepost
+.venv/bin/nieuwsbot run --frequency weekly     # echt posten (als draft)
+```
+
+Cron-voorbeeld (dagelijks 07:00):
+
+```
+0 7 * * * cd /pad/naar/ict-nieuwsbot && .venv/bin/nieuwsbot run >> logs/cron.log 2>&1
+```

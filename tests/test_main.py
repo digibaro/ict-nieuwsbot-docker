@@ -1,0 +1,213 @@
+"""End-to-end tests van de pijplijn met gemockte feeds, Claude en WordPress."""
+
+import json
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+import httpx
+import pytest
+
+from nieuwsbot import main as main_mod
+from nieuwsbot import summarize as summarize_mod
+from nieuwsbot.config import Paths, Secrets, Settings, Source
+from nieuwsbot.main import EXIT_CONFIG, EXIT_FAIL, EXIT_OK, main, run
+from nieuwsbot.store import Store
+
+ROOT = Path(__file__).parent.parent
+NOW = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+API_KEY = "sk-ant-test-geheim-0001"
+SECRETS = Secrets(
+    anthropic_api_key=API_KEY, wp_url="https://wp.example.nl",
+    wp_user="bot", wp_app_password="wp-geheim-pass",
+)
+
+
+class SmartFakeClaude:
+    """Bouwt een geldig antwoord op basis van de onderwerpen in de prompt."""
+
+    def __init__(self):
+        self.calls = []
+        self.beta = SimpleNamespace(messages=SimpleNamespace(create=self._create))
+
+    def _create(self, **kwargs):
+        self.calls.append(kwargs)
+        content = kwargs["messages"][0]["content"]
+        payload = json.loads(content[content.index("["):])
+        data = {
+            "titel": "ICT-nieuws testoverzicht",
+            "inleiding": "Inleiding.",
+            "onderwerpen": [
+                {
+                    "kop": o["items"][0]["titel"],
+                    "samenvatting": "Samenvatting.",
+                    "bronlinks": [{"naam": i["bron"], "url": i["url"]} for i in o["items"]],
+                }
+                for o in payload
+            ],
+            "tags": ["test"],
+        }
+        return SimpleNamespace(
+            stop_reason="end_turn",
+            content=[SimpleNamespace(type="text", text=json.dumps(data))],
+            usage=SimpleNamespace(input_tokens=1, output_tokens=1),
+        )
+
+
+def feed_client(fixtures_dir):
+    def handler(request):
+        name = {"bron-a.example": "rss_bron_a.xml", "bron-b.example": "atom_bron_b.xml"}
+        if request.url.host in name:
+            return httpx.Response(200, content=(fixtures_dir / name[request.url.host]).read_bytes())
+        return httpx.Response(404)
+
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+class FakeWP:
+    def __init__(self, fail_posts=False):
+        self.posts = []
+        self.fail_posts = fail_posts
+
+    def handler(self, request):
+        if request.url.path.endswith("/posts"):
+            if self.fail_posts:
+                return httpx.Response(500, text="kapot")
+            self.posts.append(json.loads(request.content))
+            return httpx.Response(201, json={"id": 321, "status": "draft", "link": "https://wp/?p=321"})
+        if request.method == "GET":
+            return httpx.Response(200, json=[])
+        return httpx.Response(201, json={"id": 7})
+
+
+@pytest.fixture
+def settings(tmp_path):
+    return Settings(
+        sources=[Source(name="A", url="https://bron-a.example/rss", weight=1.2),
+                 Source(name="B", url="https://bron-b.example/atom")],
+        keep_english_terms=["cloud"],
+        paths=Paths(
+            database=tmp_path / "data" / "nieuwsbot.db",
+            logs=tmp_path / "logs",
+            output=tmp_path / "output",
+            prompt=ROOT / "prompts" / "samenvatting.md",
+        ),
+    )
+
+
+def test_dry_run(settings, fixtures_dir):
+    claude, wp = SmartFakeClaude(), FakeWP()
+    result = run(settings, SECRETS, dry_run=True, anthropic_client=claude,
+                 feed_client=feed_client(fixtures_dir),
+                 wp_transport=httpx.MockTransport(wp.handler), now=NOW)
+    assert result["status"] == "dry_run"
+    out = Path(result["output"])
+    assert out.name == "2026-12-20-daily.html"
+    html = out.read_text(encoding="utf-8")
+    assert "<h2>" in html and 'href="https://bron-a.example/nieuws/nvidia-chip"' in html
+    assert wp.posts == []
+    with Store(settings.paths.database) as s:
+        assert s.known_urls(["https://bron-a.example/nieuws/nvidia-chip"]) == set()
+        assert s.get_run(result["run_id"])["status"] == "dry_run"
+
+
+def test_full_run_then_nothing_new(settings, fixtures_dir):
+    claude, wp = SmartFakeClaude(), FakeWP()
+    kw = dict(anthropic_client=claude, wp_transport=httpx.MockTransport(wp.handler), now=NOW)
+    first = run(settings, SECRETS, feed_client=feed_client(fixtures_dir), **kw)
+    assert first["status"] == "success"
+    assert first["post"]["id"] == 321
+    assert len(wp.posts) == 1 and wp.posts[0]["status"] == "draft"
+    assert len(claude.calls) == 1
+    # Twee Exchange-berichten (NL + EN) hebben verschillende titels; beide bronlinks
+    # moeten in het bericht staan.
+    assert "bron-b.example/2026/12/20/exchange-zero-day" in wp.posts[0]["content"]
+
+    second = run(settings, SECRETS, feed_client=feed_client(fixtures_dir), **kw)
+    assert second["status"] == "no_items"
+    assert len(claude.calls) == 1          # Claude niet opnieuw aangeroepen
+    assert len(wp.posts) == 1
+
+
+def test_publish_failure_does_not_mark_processed(settings, fixtures_dir):
+    wp = FakeWP(fail_posts=True)
+    with pytest.raises(Exception, match="500"):
+        run(settings, SECRETS, anthropic_client=SmartFakeClaude(),
+            feed_client=feed_client(fixtures_dir),
+            wp_transport=httpx.MockTransport(wp.handler), now=NOW)
+    with Store(settings.paths.database) as s:
+        assert s.known_urls(["https://bron-a.example/nieuws/nvidia-chip"]) == set()
+        run_row = s.conn.execute("SELECT status, error FROM runs").fetchone()
+    assert run_row[0] == "failed" and "500" in run_row[1]
+
+
+# --- CLI -----------------------------------------------------------------
+
+
+def make_project(tmp_path, env_text=None):
+    cfg = tmp_path / "config"
+    cfg.mkdir()
+    text = (ROOT / "config" / "config.yaml").read_text(encoding="utf-8")
+    (cfg / "config.yaml").write_text(text, encoding="utf-8")
+    (cfg / "sources.yaml").write_text(
+        "sources:\n  - name: A\n    url: https://bron-a.example/rss\n"
+        "  - name: B\n    url: https://bron-b.example/atom\n", encoding="utf-8")
+    (tmp_path / "prompts").mkdir()
+    (tmp_path / "prompts" / "samenvatting.md").write_text(
+        (ROOT / "prompts" / "samenvatting.md").read_text(encoding="utf-8"), encoding="utf-8")
+    env = tmp_path / ".env"
+    if env_text is not None:
+        env.write_text(env_text, encoding="utf-8")
+    return cfg, env
+
+
+def test_cli_missing_key(tmp_path, capsys):
+    cfg, env = make_project(tmp_path, env_text="")
+    code = main(["run", "--dry-run", "--config-dir", str(cfg), "--env-file", str(env)])
+    assert code == EXIT_CONFIG
+    assert "ANTHROPIC_API_KEY" in capsys.readouterr().err
+
+
+def test_cli_real_run_requires_wp_keys(tmp_path, capsys):
+    cfg, env = make_project(tmp_path, env_text=f"ANTHROPIC_API_KEY={API_KEY}\n")
+    code = main(["run", "--config-dir", str(cfg), "--env-file", str(env)])
+    assert code == EXIT_CONFIG
+    err = capsys.readouterr().err
+    assert "WP_URL" in err and "WP_APP_PASSWORD" in err
+    assert API_KEY not in err
+
+
+def test_cli_dry_run_weekly(tmp_path, fixtures_dir, monkeypatch):
+    cfg, env = make_project(tmp_path, env_text=f"ANTHROPIC_API_KEY={API_KEY}\n")
+    claude = SmartFakeClaude()
+    monkeypatch.setattr(summarize_mod, "make_client", lambda key: claude)
+    real_client = httpx.Client
+    transport = feed_client(fixtures_dir)._transport   # vóór het patchen aanmaken
+    monkeypatch.setattr(
+        main_mod.fetch.httpx, "Client", lambda **kw: real_client(transport=transport)
+    )
+    code = main(["run", "--dry-run", "--frequency", "weekly",
+                 "--config-dir", str(cfg), "--env-file", str(env)])
+    assert code == EXIT_OK
+    outputs = list((tmp_path / "output").glob("*-weekly.html"))
+    assert len(outputs) == 1
+    assert "Ransomware" in claude.calls[0]["messages"][0]["content"]   # weekly-venster
+    log_text = (tmp_path / "logs" / "nieuwsbot.log").read_text(encoding="utf-8")
+    assert "Dry-run" in log_text
+    assert API_KEY not in log_text
+
+
+def test_cli_failure_exit_code(tmp_path, monkeypatch):
+    cfg, env = make_project(tmp_path, env_text=f"ANTHROPIC_API_KEY={API_KEY}\n")
+
+    def boom(*a, **kw):
+        raise RuntimeError(f"stuk met sleutel {API_KEY}")
+
+    monkeypatch.setattr(main_mod.fetch, "fetch_all", boom)
+    code = main(["run", "--dry-run", "--config-dir", str(cfg), "--env-file", str(env)])
+    assert code == EXIT_FAIL
+    log_text = (tmp_path / "logs" / "nieuwsbot.log").read_text(encoding="utf-8")
+    assert "Run mislukt" in log_text
+    assert API_KEY not in log_text and "***" in log_text
+    assert re.search(r"status.*failed", str(Store(tmp_path / "data" / "nieuwsbot.db").get_run(1)))
