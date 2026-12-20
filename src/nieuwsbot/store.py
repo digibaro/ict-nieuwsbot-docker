@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable
+
+log = logging.getLogger(__name__)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -20,11 +23,30 @@ CREATE TABLE IF NOT EXISTS runs (
     error        TEXT
 );
 CREATE TABLE IF NOT EXISTS processed_urls (
-    url          TEXT PRIMARY KEY,
+    url          TEXT NOT NULL,
+    frequency    TEXT NOT NULL,
     title        TEXT,
     run_id       INTEGER REFERENCES runs(id),
-    processed_at TEXT NOT NULL
+    processed_at TEXT NOT NULL,
+    PRIMARY KEY (url, frequency)
 );
+"""
+
+# Oude versie: één geheugen voor daily en weekly (url als primary key).
+MIGRATE_V1 = """
+ALTER TABLE processed_urls RENAME TO processed_urls_v1;
+CREATE TABLE processed_urls (
+    url          TEXT NOT NULL,
+    frequency    TEXT NOT NULL,
+    title        TEXT,
+    run_id       INTEGER REFERENCES runs(id),
+    processed_at TEXT NOT NULL,
+    PRIMARY KEY (url, frequency)
+);
+INSERT OR IGNORE INTO processed_urls (url, frequency, title, run_id, processed_at)
+    SELECT p.url, COALESCE(r.frequency, 'daily'), p.title, p.run_id, p.processed_at
+    FROM processed_urls_v1 p LEFT JOIN runs r ON r.id = p.run_id;
+DROP TABLE processed_urls_v1;
 """
 
 
@@ -37,8 +59,15 @@ class Store:
         if str(path) != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.conn = sqlite3.connect(str(path))
+        self._migrate()
         self.conn.executescript(SCHEMA)
         self.conn.commit()
+
+    def _migrate(self) -> None:
+        cols = [r[1] for r in self.conn.execute("PRAGMA table_info(processed_urls)")]
+        if cols and "frequency" not in cols:
+            log.info("Database bijwerken: apart geheugen voor daily en weekly")
+            self.conn.executescript("BEGIN;" + MIGRATE_V1 + "COMMIT;")
 
     def close(self) -> None:
         self.conn.close()
@@ -84,24 +113,29 @@ class Store:
 
     # --- urls ---------------------------------------------------------
 
-    def known_urls(self, urls: Iterable[str]) -> set[str]:
+    def known_urls(self, urls: Iterable[str], frequency: str) -> set[str]:
+        """URL's die al in een bericht van deze frequentie (daily/weekly) stonden."""
         urls = list(urls)
         known: set[str] = set()
         for i in range(0, len(urls), 500):
             chunk = urls[i : i + 500]
             marks = ",".join("?" * len(chunk))
             rows = self.conn.execute(
-                f"SELECT url FROM processed_urls WHERE url IN ({marks})", chunk
+                f"SELECT url FROM processed_urls WHERE frequency = ? AND url IN ({marks})",
+                [frequency, *chunk],
             )
             known.update(r[0] for r in rows)
         return known
 
     def mark_processed(self, items: Iterable[tuple[str, str]], run_id: int) -> None:
-        """items: (url, titel)-paren."""
+        """items: (url, titel)-paren; de frequentie komt van de run."""
+        row = self.conn.execute("SELECT frequency FROM runs WHERE id=?", (run_id,)).fetchone()
+        if row is None:
+            raise ValueError(f"onbekende run {run_id}")
         now = _now()
         self.conn.executemany(
-            "INSERT OR IGNORE INTO processed_urls (url, title, run_id, processed_at) "
-            "VALUES (?, ?, ?, ?)",
-            [(url, title, run_id, now) for url, title in items],
+            "INSERT OR IGNORE INTO processed_urls (url, frequency, title, run_id, processed_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            [(url, row[0], title, run_id, now) for url, title in items],
         )
         self.conn.commit()

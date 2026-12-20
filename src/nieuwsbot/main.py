@@ -42,7 +42,7 @@ def run(
                 # en bestaan categorie en vaste tags (of mogen ze worden aangemaakt)?
                 prepared = publish.verify_access(settings, secrets, transport=wp_transport)
             items = fetch.fetch_all(settings, client=feed_client, now=now)
-            known = store.known_urls(i.url for i in items)
+            known = store.known_urls((i.url for i in items), settings.frequency)
             client = anthropic_client or summarize.make_client(
                 secrets.anthropic_api_key.get_secret_value()
             )

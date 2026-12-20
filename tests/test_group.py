@@ -82,8 +82,27 @@ def test_group_with_claude_falls_back_on_api_error():
     assert group_with_claude(CLUSTERS, settings(), Fake(exc=exc)) is CLUSTERS
 
 
-def test_group_with_claude_falls_back_on_refusal():
-    assert group_with_claude(CLUSTERS, settings(), Fake("", stop_reason="refusal")) is CLUSTERS
+def test_group_with_claude_falls_back_after_two_refusals():
+    fake = Fake("", stop_reason="refusal")
+    assert group_with_claude(CLUSTERS, settings(), fake) is CLUSTERS
+    assert len(fake.calls) == 2
+
+
+def test_group_with_claude_retries_once_on_refusal():
+    good = json.dumps({"groepen": [[1, 3]]})
+    responses = [("", "refusal"), (good, "end_turn")]
+    fake = Fake()
+
+    def create(**kw):
+        fake.calls.append(kw)
+        text, stop = responses.pop(0)
+        return SimpleNamespace(stop_reason=stop, stop_details=None,
+                               content=[SimpleNamespace(type="text", text=text)],
+                               usage=SimpleNamespace(input_tokens=1, output_tokens=1))
+
+    fake.beta.messages.create = create
+    result = group_with_claude(CLUSTERS, settings(), fake)
+    assert len(fake.calls) == 2 and len(result) == 4
 
 
 def test_group_with_claude_missing_prompt(tmp_path):

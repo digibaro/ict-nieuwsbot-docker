@@ -250,3 +250,9 @@ def test_merged_topic_keeps_links_from_two_candidates():
     client = FakeClient([text_response(json.dumps(merged))])
     result = summarize(clusters, settings(), client)
     assert [b.url for b in result.onderwerpen[0].bronlinks] == ["https://t/1", "https://ars/1"]
+
+
+def test_prompt_names_multiple_sources_in_text():
+    prompt = (ROOT / "prompts" / "samenvatting.md").read_text(encoding="utf-8")
+    assert "meerdere bronnen over een onderwerp" in prompt
+    assert "in\n  de samenvatting zelf bij naam" in prompt

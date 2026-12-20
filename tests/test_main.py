@@ -128,7 +128,7 @@ def test_dry_run(settings, fixtures_dir):
     assert "<h2>" in html and 'href="https://bron-a.example/nieuws/nvidia-chip"' in html
     assert wp.posts == []
     with Store(settings.paths.database) as s:
-        assert s.known_urls(["https://bron-a.example/nieuws/nvidia-chip"]) == set()
+        assert s.known_urls(["https://bron-a.example/nieuws/nvidia-chip"], "daily") == set()
         assert s.get_run(result["run_id"])["status"] == "dry_run"
 
 
@@ -157,7 +157,7 @@ def test_publish_failure_does_not_mark_processed(settings, fixtures_dir):
             feed_client=feed_client(fixtures_dir),
             wp_transport=httpx.MockTransport(wp.handler), now=NOW)
     with Store(settings.paths.database) as s:
-        assert s.known_urls(["https://bron-a.example/nieuws/nvidia-chip"]) == set()
+        assert s.known_urls(["https://bron-a.example/nieuws/nvidia-chip"], "daily") == set()
         run_row = s.conn.execute("SELECT status, error FROM runs").fetchone()
     assert run_row[0] == "failed" and "500" in run_row[1]
 
@@ -339,3 +339,17 @@ def test_grouping_disabled(settings, fixtures_dir):
     run(settings, SECRETS, dry_run=True, anthropic_client=claude,
         feed_client=feed_client(fixtures_dir), now=NOW)
     assert claude.group_calls == []
+
+
+def test_weekly_not_blocked_by_daily(settings, fixtures_dir):
+    """Wat in een daily bericht stond, mag nog in het weekoverzicht."""
+    wp = FakeWP()
+    kw = dict(wp_transport=httpx.MockTransport(wp.handler), now=NOW)
+    run(settings, SECRETS, anthropic_client=SmartFakeClaude(),
+        feed_client=feed_client(fixtures_dir), **kw)
+    weekly = settings.model_copy(update={"frequency": "weekly"})
+    claude = SmartFakeClaude()
+    result = run(weekly, SECRETS, anthropic_client=claude,
+                 feed_client=feed_client(fixtures_dir), **kw)
+    assert result["status"] == "success"
+    assert "nvidia-chip" in claude.summary_calls[0]["messages"][0]["content"]

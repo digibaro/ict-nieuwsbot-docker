@@ -99,7 +99,18 @@ def group_with_claude(
 
     log.info("Claude-groepering van %d onderwerpen (model %s)", len(clusters), params["model"])
     try:
-        response = client.beta.messages.create(**params)
+        # Een lange lijst titels over hacks en lekken wordt soms ten onrechte
+        # geweigerd; dat is meestal incidenteel, dus bij een weigering één keer
+        # opnieuw proberen.
+        for attempt in (1, 2):
+            response = client.beta.messages.create(**params)
+            if response.stop_reason != "refusal":
+                break
+            details = getattr(response, "stop_details", None)
+            log.warning(
+                "Claude weigerde de groepering (poging %d, categorie %s)",
+                attempt, getattr(details, "category", None) if details else None,
+            )
         if response.stop_reason in ("refusal", "max_tokens"):
             raise ValueError(f"stop_reason={response.stop_reason}")
         text = "".join(b.text for b in response.content if getattr(b, "type", None) == "text")

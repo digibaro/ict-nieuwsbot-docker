@@ -25,12 +25,12 @@ def test_known_urls_and_mark(tmp_path):
     path = tmp_path / "db.sqlite"
     with Store(path) as s:
         run_id = s.start_run("daily")
-        assert s.known_urls(["https://a/1", "https://a/2"]) == set()
+        assert s.known_urls(["https://a/1", "https://a/2"], "daily") == set()
         s.mark_processed([("https://a/1", "Een")], run_id)
         s.mark_processed([("https://a/1", "Dubbel")], run_id)  # geen fout
     # persistent over verbindingen heen
     with Store(path) as s:
-        assert s.known_urls(["https://a/1", "https://a/2"]) == {"https://a/1"}
+        assert s.known_urls(["https://a/1", "https://a/2"], "daily") == {"https://a/1"}
 
 
 def test_known_urls_many():
@@ -38,4 +38,45 @@ def test_known_urls_many():
         run_id = s.start_run("weekly")
         urls = [f"https://x/{i}" for i in range(1200)]
         s.mark_processed([(u, "t") for u in urls[:700]], run_id)
-        assert len(s.known_urls(urls)) == 700
+        assert len(s.known_urls(urls, "weekly")) == 700
+
+
+def test_daily_and_weekly_have_separate_memory():
+    with Store(":memory:") as s:
+        daily = s.start_run("daily")
+        s.mark_processed([("https://a/1", "Een")], daily)
+        assert s.known_urls(["https://a/1"], "daily") == {"https://a/1"}
+        assert s.known_urls(["https://a/1"], "weekly") == set()
+        weekly = s.start_run("weekly")
+        s.mark_processed([("https://a/1", "Een")], weekly)
+        assert s.known_urls(["https://a/1"], "weekly") == {"https://a/1"}
+
+
+def test_migrates_old_schema(tmp_path):
+    import sqlite3
+    path = tmp_path / "oud.db"
+    c = sqlite3.connect(path)
+    c.executescript("""
+        CREATE TABLE runs (id INTEGER PRIMARY KEY AUTOINCREMENT, started_at TEXT NOT NULL,
+            finished_at TEXT, frequency TEXT NOT NULL, dry_run INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'running', item_count INTEGER, wp_post_id INTEGER,
+            error TEXT);
+        CREATE TABLE processed_urls (url TEXT PRIMARY KEY, title TEXT,
+            run_id INTEGER REFERENCES runs(id), processed_at TEXT NOT NULL);
+        INSERT INTO runs (id, started_at, frequency) VALUES (1, 'x', 'daily'), (2, 'x', 'weekly');
+        INSERT INTO processed_urls VALUES ('https://d/1', 'd', 1, 'x'), ('https://w/1', 'w', 2, 'x'),
+                                          ('https://z/1', 'z', NULL, 'x');
+    """)
+    c.commit(); c.close()
+    with Store(path) as s:
+        assert s.known_urls(["https://d/1", "https://w/1", "https://z/1"], "daily") == {
+            "https://d/1", "https://z/1"}
+        assert s.known_urls(["https://d/1", "https://w/1"], "weekly") == {"https://w/1"}
+    with Store(path) as s:                      # tweede keer: geen migratie meer
+        assert len(s.known_urls(["https://d/1"], "daily")) == 1
+
+
+def test_mark_processed_unknown_run():
+    import pytest
+    with Store(":memory:") as s, pytest.raises(ValueError):
+        s.mark_processed([("https://a/1", "x")], 99)

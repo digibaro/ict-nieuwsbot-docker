@@ -43,6 +43,12 @@ de nieuwsitems die de gebruiker aanlevert.
 - Gebruik voor bronlinks uitsluitend de exacte URL's uit de invoer, met de
   bijbehorende bronnaam. Verzin of wijzig nooit een URL.
 - Noem bij een onderwerp alle bronnen die erover berichtten.
+- Berichten meerdere bronnen over een onderwerp, noem die bronnen dan ook in
+  de samenvatting zelf bij naam, op een natuurlijke manier. Bijvoorbeeld:
+  "Dat melden Tweakers en Security.NL." of "Volgens The Register gaat het om
+  drie lekken; The Hacker News meldt dat ze al worden misbruikt." Schrijf een
+  detail dat maar één bron noemt toe aan die bron. Bij één bron is dat niet
+  nodig.
 
 ## Uitvoer
 
