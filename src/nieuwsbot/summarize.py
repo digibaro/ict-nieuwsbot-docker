@@ -66,6 +66,9 @@ def build_system_prompt(template: str, settings: Settings) -> str:
         .replace("{{MAX_ITEMS}}", str(settings.current_max_items))
         .replace("{{MAX_SECURITY}}", str(settings.current_max_security))
         .replace("{{OPZET}}", layout_instruction(settings))
+        .replace("{{TITEL_VOORBEELD}}",
+                 settings.layout.title_labels[settings.frequency] + " "
+                 + date(2026, 12, 20).strftime(settings.layout.title_date_format) + ":")
     )
 
 

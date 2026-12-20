@@ -61,6 +61,10 @@ class LayoutSettings(BaseModel):
     toc: bool = True                 # inhoudsopgave bovenaan
     toc_min_topics: int = 4          # alleen bij minstens zoveel onderwerpen
     weekly_highlights: int = Field(5, ge=1)  # weekly: zoveel uitgebreid, rest kort
+    # Titel: "<label> <datum>: <tekst van Claude>"
+    title_labels: dict[Literal["daily", "weekly"], str] = {
+        "daily": "Dagoverzicht", "weekly": "Weekoverzicht"}
+    title_date_format: str = "%d/%m"
 
 
 class WordPressSettings(BaseModel):

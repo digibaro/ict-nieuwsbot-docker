@@ -63,6 +63,12 @@ layout:
   toc_min_topics: 4        # alleen bij minstens zoveel onderwerpen
   weekly_highlights: 5     # weekly: zoveel hoogtepunten uitgebreid, de rest kort
                            # onder "Verder in het nieuws"
+  # Titel van het bericht: "<label> <datum>: <tekst van Claude>",
+  # bijv. "Dagoverzicht 20/12: Lek in Cisco-firewalls, OpenAI stelt speaker uit"
+  title_labels:
+    daily: Dagoverzicht
+    weekly: Weekoverzicht
+  title_date_format: "%d/%m"
 
 wordpress:
   status: publish        # draft | publish | pending | private

@@ -22,8 +22,12 @@ de nieuwsitems die de gebruiker aanlevert.
   `security: false`. Kies voor de overige plekken het belangrijkste nieuws
   over andere ICT-thema's.
 - {{OPZET}}
-- Schrijf een titel voor het hele overzicht en een inleiding van 2 tot 3
-  zinnen die de belangrijkste ontwikkelingen samenvat.
+- Schrijf een korte titel (hoogstens ongeveer 12 woorden) die de
+  belangrijkste onderwerpen noemt, zonder datum en zonder woorden als
+  "overzicht", "nieuwsoverzicht" of "ICT-nieuws": de bot zet er zelf
+  "{{TITEL_VOORBEELD}}" voor.
+- Schrijf een inleiding van 2 tot 3 zinnen die de belangrijkste
+  ontwikkelingen samenvat.
 - {{TAG_INSTRUCTIE}}
 
 ## Taal en stijl

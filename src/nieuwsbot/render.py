@@ -2,11 +2,30 @@
 
 from __future__ import annotations
 
+import re
+from datetime import date
 from html import escape
 from urllib.parse import urlsplit
 
 from .config import Settings
 from .models import Onderwerp, Samenvatting
+
+
+_TITLE_PREFIX_RE = re.compile(
+    r"^\s*(dag|week)?overzicht\b[^:]*:\s*|^\s*ict-nieuws\b[^:]*:\s*", re.IGNORECASE
+)
+
+
+def title_prefix(settings: Settings, day: date) -> str:
+    label = settings.layout.title_labels[settings.frequency]
+    return f"{label} {day.strftime(settings.layout.title_date_format)}"
+
+
+def make_title(text: str, settings: Settings, day: date) -> str:
+    """'Dagoverzicht 20/12: <tekst>'. Een voorvoegsel dat Claude toch zelf
+    toevoegde (bijv. 'ICT-nieuws 20 december:') wordt eerst verwijderd."""
+    text = _TITLE_PREFIX_RE.sub("", text).strip() or "ICT-nieuws"
+    return f"{title_prefix(settings, day)}: {text}"
 
 
 def _safe_url(url: str) -> str | None:

@@ -85,3 +85,20 @@ def test_weekly_highlights_and_rest():
 def test_weekly_with_few_topics_has_no_rest_section():
     html = make(4, weekly=True, weekly_highlights=5)
     assert "Verder in het nieuws" not in html
+
+
+def test_make_title():
+    from datetime import date
+    from nieuwsbot.config import Settings
+    from nieuwsbot.render import make_title
+    d = date(2026, 12, 20)
+    daily, weekly = Settings(), Settings(frequency="weekly")
+    assert make_title("Lek in Cisco-firewalls", daily, d) == "Dagoverzicht 20/12: Lek in Cisco-firewalls"
+    assert make_title("Lek in Cisco-firewalls", weekly, d) == "Weekoverzicht 20/12: Lek in Cisco-firewalls"
+    # voorvoegsel dat Claude toch zelf toevoegt, wordt vervangen
+    assert make_title("ICT-nieuws 20 december 2026: Bankhack", daily, d) == "Dagoverzicht 20/12: Bankhack"
+    assert make_title("Weekoverzicht 20/12: Bankhack", weekly, d) == "Weekoverzicht 20/12: Bankhack"
+    # een dubbele punt in de tekst zelf blijft staan
+    assert make_title("Cisco: kritiek lek misbruikt", daily, d) == "Dagoverzicht 20/12: Cisco: kritiek lek misbruikt"
+    daily.layout.title_date_format = "%d-%m-%Y"
+    assert make_title("X", daily, d) == "Dagoverzicht 20-12-2026: X"

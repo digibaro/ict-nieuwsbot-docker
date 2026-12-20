@@ -72,6 +72,7 @@ def run(
 
             result = summarize.summarize(clusters, settings, client, today=now.date())
             result = linkcheck.check_links(result, settings, client=link_client)
+            result.titel = render.make_title(result.titel, settings, now.astimezone().date())
             body = render.render_html(result, settings)
 
             if dry_run:

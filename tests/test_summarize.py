@@ -326,3 +326,9 @@ def test_layout_instruction_weekly_vs_daily():
     assert "De eerste 5 onderwerpen zijn de hoogtepunten" in weekly
     assert "Verder in het nieuws" in weekly and "één zin" in weekly
     assert "{{" not in weekly
+
+
+def test_prompt_title_instruction():
+    template = (ROOT / "prompts" / "samenvatting.md").read_text(encoding="utf-8")
+    assert '"Dagoverzicht 20/12:"' in build_system_prompt(template, settings())
+    assert '"Weekoverzicht 20/12:"' in build_system_prompt(template, settings(frequency="weekly"))

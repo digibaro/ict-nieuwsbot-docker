@@ -424,3 +424,11 @@ def test_linkcheck_in_pipeline(settings, fixtures_dir):
     html = Path(res["output"]).read_text(encoding="utf-8")
     assert dead not in html
     assert "bron-b.example" in html
+
+
+def test_post_title_has_prefix(settings, fixtures_dir):
+    wp = FakeWP()
+    run(settings, SECRETS, anthropic_client=SmartFakeClaude(),
+        feed_client=feed_client(fixtures_dir),
+        wp_transport=httpx.MockTransport(wp.handler), now=NOW)
+    assert wp.posts[0]["title"] == "Dagoverzicht 20/12: ICT-nieuws testoverzicht"
