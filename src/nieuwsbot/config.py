@@ -26,6 +26,7 @@ class Source(BaseModel):
 class SelectionSettings(BaseModel):
     similarity_threshold: int = Field(80, ge=0, le=100)
     extra_source_bonus: float = 0.5
+    candidate_factor: float = Field(2.0, ge=1.0)
 
 
 class FetchSettings(BaseModel):
@@ -74,6 +75,12 @@ class Settings(BaseModel):
     @property
     def current_max_items(self) -> int:
         return self.max_items[self.frequency]
+
+    @property
+    def current_candidates(self) -> int:
+        """Aantal kandidaat-onderwerpen dat naar Claude gaat."""
+        return max(self.current_max_items,
+                   round(self.current_max_items * self.selection.candidate_factor))
 
 
 class Secrets(BaseModel):

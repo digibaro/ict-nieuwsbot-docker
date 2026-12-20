@@ -45,6 +45,7 @@ def build_system_prompt(template: str, settings: Settings) -> str:
         template.replace("{{KEEP_ENGLISH_TERMS}}", terms)
         .replace("{{PERIODE}}", PERIODE[settings.frequency])
         .replace("{{TAG_INSTRUCTIE}}", tag_instruction(settings.allowed_tags))
+        .replace("{{MAX_ITEMS}}", str(settings.current_max_items))
     )
 
 
@@ -92,7 +93,8 @@ def build_user_message(clusters: list[Cluster], settings: Settings, today: date)
     return (
         f"Datum: {today.isoformat()}\n"
         f"Soort overzicht: {PERIODE[settings.frequency]}\n"
-        f"Aantal onderwerpen: {len(clusters)}\n\n"
+        f"Aantal kandidaat-onderwerpen: {len(clusters)}\n"
+        f"Maximaal aantal onderwerpen in het overzicht: {settings.current_max_items}\n\n"
         "Nieuwsitems (JSON):\n"
         + json.dumps(payload, ensure_ascii=False, indent=2)
     )
@@ -112,7 +114,10 @@ def _response_text(response) -> str:
 
 
 def parse_and_check(
-    text: str, allowed_urls: set[str], allowed_tags: list[str] | None = None
+    text: str,
+    allowed_urls: set[str],
+    allowed_tags: list[str] | None = None,
+    max_items: int | None = None,
 ) -> Samenvatting:
     """Valideer JSON tegen het schema en verwijder verzonnen bronlinks."""
     try:
@@ -133,6 +138,9 @@ def parse_and_check(
         kept.append(onderwerp)
     if not kept:
         raise InvalidResponse("geen onderwerpen met geldige bronlinks")
+    if max_items is not None and len(kept) > max_items:
+        log.warning("Claude gaf %d onderwerpen; ingekort tot %d", len(kept), max_items)
+        kept = kept[:max_items]
     result.onderwerpen = kept
     result.tags = filter_tags(result.tags, allowed_tags or [])
     return result
@@ -188,9 +196,14 @@ def summarize(
             )
         try:
             result = parse_and_check(
-                _response_text(response), allowed_urls, settings.allowed_tags
+                _response_text(response), allowed_urls, settings.allowed_tags,
+                max_items=settings.current_max_items,
             )
-            log.info("Samenvatting ontvangen: %d onderwerpen", len(result.onderwerpen))
+            log.info(
+                "Samenvatting ontvangen: %d onderwerpen uit %d kandidaten (%d met meerdere bronnen)",
+                len(result.onderwerpen), len(clusters),
+                sum(1 for o in result.onderwerpen if len(o.bronlinks) > 1),
+            )
             return result
         except InvalidResponse as exc:
             log.warning("Ongeldig antwoord van Claude (poging %d): %s", attempt, exc)

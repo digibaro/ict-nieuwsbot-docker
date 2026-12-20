@@ -57,6 +57,7 @@ def test_same_source_counts_once():
 
 def test_select_skips_known_and_limits():
     settings = Settings(max_items={"daily": 2, "weekly": 12})
+    settings.selection.candidate_factor = 1.0
     chosen = select_items(ITEMS, known_urls={"https://a/2"}, settings=settings)
     assert len(chosen) == 2
     assert "Exchange" in chosen[0].title          # meeste bronnen
@@ -67,3 +68,37 @@ def test_select_skips_known_and_limits():
 
 def test_select_empty():
     assert select_items([], set(), Settings()) == []
+
+
+def test_select_returns_candidates_for_claude():
+    """Claude krijgt max_items x candidate_factor kandidaten."""
+    titles = ["Apple lanceert nieuwe iPad", "Storing bij KPN-netwerk", "Google koopt startup",
+              "Linux-kernel 7.2 uitgebracht", "Datalek bij webwinkel", "Intel schrapt banen",
+              "EU beboet Meta", "Nieuwe Wi-Fi-standaard", "Ransomware bij ziekenhuis",
+              "Microsoft verhoogt prijzen"]
+    many = [item("A", t, f"https://a/u{n}", hours_ago=n) for n, t in enumerate(titles)]
+    settings = Settings(max_items={"daily": 3, "weekly": 12})
+    assert settings.current_candidates == 6
+    assert len(select_items(many, set(), settings)) == 6
+    settings.selection.candidate_factor = 1.5
+    assert settings.current_candidates == 4      # round(4.5) -> 4 (bankers rounding)
+
+
+def test_spread_over_sources():
+    from nieuwsbot.select import spread_over_sources
+    a = [item("A", t, f"https://a/{n}", 1.2, n) for n, t in enumerate(
+        ["Apple lanceert iPad", "Storing bij KPN", "Google koopt startup",
+         "Linux 7.2 uitgebracht", "Intel schrapt banen"])]
+    b = [item("B", t, f"https://b/{n}", 1.0, n) for n, t in enumerate(
+        ["EU fines Meta", "New WiFi standard", "Hospital hit by ransomware"])]
+    c = [item("C", "Oracle raises prices", "https://c/0", 1.0, 1)]
+    both = [item("A", "Booking datalek", "https://a/x", 1.2, 9),
+            item("B", "Booking datalek", "https://b/x", 1.0, 9)]
+    settings = Settings(max_items={"daily": 3, "weekly": 12})   # 6 kandidaten
+    chosen = select_items(a + b + c + both, set(), settings)
+    assert len(chosen) == 6
+    assert chosen[0].sources == {"A", "B"}                  # meerdere bronnen voorop
+    singles = [next(iter(x.sources)) for x in chosen[1:]]
+    assert singles == ["A", "B", "C", "A", "B"]              # om de beurt per bron
+    # zonder verdeling zou A (weging 1.2) alle plekken pakken
+    assert spread_over_sources([], 5) == []

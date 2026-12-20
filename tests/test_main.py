@@ -12,7 +12,7 @@ import pytest
 from nieuwsbot import main as main_mod
 from nieuwsbot import summarize as summarize_mod
 from nieuwsbot.config import Paths, Secrets, Settings, Source
-from nieuwsbot.main import EXIT_CONFIG, EXIT_FAIL, EXIT_OK, main, run
+from nieuwsbot.main import EXIT_CONFIG, EXIT_FAIL, EXIT_OK, main, run, used_items
 from nieuwsbot.store import Store
 
 ROOT = Path(__file__).parent.parent
@@ -257,3 +257,34 @@ def test_cli_failure_exit_code(tmp_path, monkeypatch):
     assert "Run mislukt" in log_text
     assert API_KEY not in log_text and "***" in log_text
     assert re.search(r"status.*failed", str(Store(tmp_path / "data" / "nieuwsbot.db").get_run(1)))
+
+
+def test_only_used_candidates_marked_processed(settings, fixtures_dir):
+    """Kandidaten die Claude niet koos, blijven beschikbaar voor een volgende run."""
+
+    class PicksFirstOnly(SmartFakeClaude):
+        def _create(self, **kwargs):
+            resp = super()._create(**kwargs)
+            data = json.loads(resp.content[0].text)
+            data["onderwerpen"] = data["onderwerpen"][:1]
+            resp.content[0].text = json.dumps(data)
+            return resp
+
+    wp = FakeWP()
+    run(settings, SECRETS, anthropic_client=PicksFirstOnly(),
+        feed_client=feed_client(fixtures_dir),
+        wp_transport=httpx.MockTransport(wp.handler), now=NOW)
+    with Store(settings.paths.database) as s:
+        marked = s.conn.execute("SELECT COUNT(*) FROM processed_urls").fetchone()[0]
+    assert marked == 1       # 4 items in venster, maar alleen het gekozen onderwerp
+
+
+def test_used_items_includes_whole_cluster():
+    from nieuwsbot.models import Cluster, FeedItem, Samenvatting
+    t = NOW
+    c1 = Cluster(items=[FeedItem(source="A", title="x", url="https://a/1", published=t),
+                        FeedItem(source="B", title="x2", url="https://b/1", published=t)])
+    c2 = Cluster(items=[FeedItem(source="C", title="y", url="https://c/1", published=t)])
+    result = Samenvatting(titel="T", inleiding="I", tags=[], onderwerpen=[
+        {"kop": "k", "samenvatting": "s", "bronlinks": [{"naam": "A", "url": "https://a/1"}]}])
+    assert used_items([c1, c2], result) == [("https://a/1", "x"), ("https://b/1", "x2")]

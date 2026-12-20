@@ -210,3 +210,43 @@ def test_summarize_applies_allowed_tags(good_json):
     assert result.tags == ["security"]
     sent = client.calls[0]["output_config"]["format"]["schema"]
     assert sent["properties"]["tags"]["items"]["enum"] == ALLOWED
+
+
+def test_prompt_has_merge_instruction_and_max_items():
+    template = (ROOT / "prompts" / "samenvatting.md").read_text(encoding="utf-8")
+    s = settings(max_items={"daily": 5, "weekly": 12})
+    prompt = build_system_prompt(template, s)
+    assert "maximaal 5 onderwerpen" in prompt
+    assert "verschillende talen" in prompt and "samen" in prompt
+
+
+def test_user_message_mentions_max(good_json):
+    client = FakeClient([text_response(good_json)])
+    summarize(CLUSTERS, settings(max_items={"daily": 1, "weekly": 12}), client)
+    user = client.calls[0]["messages"][0]["content"]
+    assert "Aantal kandidaat-onderwerpen: 2" in user
+    assert "Maximaal aantal onderwerpen in het overzicht: 1" in user
+
+
+def test_too_many_topics_truncated(good_json):
+    client = FakeClient([text_response(good_json)])      # 2 onderwerpen
+    result = summarize(CLUSTERS, settings(max_items={"daily": 1, "weekly": 12}), client)
+    assert len(result.onderwerpen) == 1
+    assert "Exchange" in result.onderwerpen[0].kop
+
+
+def test_merged_topic_keeps_links_from_two_candidates():
+    """Claude voegt twee kandidaten (NL + EN) samen: bronlinks van beide blijven."""
+    clusters = [
+        Cluster(items=[fi("Tweakers", "OpenAI stelt speaker uit", "https://t/1")]),
+        Cluster(items=[fi("Ars", "OpenAI delays smart speaker", "https://ars/1")]),
+    ]
+    merged = {
+        "titel": "T", "inleiding": "I", "tags": [],
+        "onderwerpen": [{"kop": "OpenAI stelt speaker uit", "samenvatting": "S",
+                         "bronlinks": [{"naam": "Tweakers", "url": "https://t/1"},
+                                       {"naam": "Ars", "url": "https://ars/1"}]}],
+    }
+    client = FakeClient([text_response(json.dumps(merged))])
+    result = summarize(clusters, settings(), client)
+    assert [b.url for b in result.onderwerpen[0].bronlinks] == ["https://t/1", "https://ars/1"]

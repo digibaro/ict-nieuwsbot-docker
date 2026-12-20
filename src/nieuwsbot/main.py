@@ -70,7 +70,7 @@ def run(
                 log.warning("Publiceren mislukt; HTML bewaard in %s", out)
                 raise
             # Pas na geslaagde publicatie als verwerkt markeren.
-            store.mark_processed(((i.url, i.title) for c in clusters for i in c.items), run_id)
+            store.mark_processed(used_items(clusters, result), run_id)
             store.finish_run(
                 run_id, "success", item_count=len(result.onderwerpen), wp_post_id=post["id"]
             )
@@ -78,6 +78,21 @@ def run(
         except Exception as exc:
             store.finish_run(run_id, "failed", error=f"{type(exc).__name__}: {exc}")
             raise
+
+
+def used_items(clusters, result) -> list[tuple[str, str]]:
+    """(url, titel) van alle items uit kandidaten die Claude heeft gebruikt.
+
+    Kandidaten die Claude niet koos, worden niet gemarkeerd en kunnen bij een
+    volgende run opnieuw meedoen (zolang ze binnen het lookback-venster vallen).
+    """
+    used_urls = {b.url for o in result.onderwerpen for b in o.bronlinks}
+    return [
+        (i.url, i.title)
+        for c in clusters
+        if used_urls.intersection(c.urls)
+        for i in c.items
+    ]
 
 
 def _save_html(result, settings: Settings, now: datetime, suffix: str = "") -> Path:

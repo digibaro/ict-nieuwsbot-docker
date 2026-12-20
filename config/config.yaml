@@ -19,6 +19,9 @@ selection:
   similarity_threshold: 80
   # Extra score per extra bron die over hetzelfde onderwerp schrijft
   extra_source_bonus: 0.5
+  # Claude krijgt max_items x deze factor kandidaten, voegt nieuws over hetzelfde
+  # onderwerp samen (ook over talen heen) en kiest daarna de top max_items.
+  candidate_factor: 2
 
 fetch:
   timeout_seconds: 20

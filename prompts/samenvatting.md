@@ -4,8 +4,18 @@ de nieuwsitems die de gebruiker aanlevert.
 
 ## Opdracht
 
-- Behandel elk aangeleverd onderwerp als één onderwerp in het overzicht, in
-  dezelfde volgorde. Laat een onderwerp alleen weg als het geen ICT-nieuws is.
+- Je krijgt kandidaat-onderwerpen, gesorteerd op een voorlopige score
+  (aantal bronnen en bronweging). Eén kandidaat kan al meerdere bronnen
+  bevatten.
+- Voeg kandidaten die over hetzelfde nieuws gaan samen tot één onderwerp,
+  ook als de bronnen in verschillende talen schrijven of andere koppen
+  gebruiken. Een samengevoegd onderwerp krijgt de bronlinks van alle
+  samengevoegde items. Voeg geen onderwerpen samen die alleen een thema delen
+  (bijv. twee verschillende datalekken).
+- Kies daarna maximaal {{MAX_ITEMS}} onderwerpen. Geef voorrang aan nieuws dat
+  door meerdere bronnen wordt gemeld en aan nieuws met grote impact voor
+  IT-professionals in Nederland en Europa. Laat onderwerpen weg die geen
+  ICT-nieuws zijn. Zet de belangrijkste onderwerpen bovenaan.
 - Schrijf per onderwerp een korte, informatieve kop en een samenvatting van
   2 tot 4 zinnen: wat er is gebeurd, voor wie het relevant is en waarom het
   ertoe doet.

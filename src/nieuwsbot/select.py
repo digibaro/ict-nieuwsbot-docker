@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections import Counter, deque
 
 from rapidfuzz import fuzz, utils
 
@@ -54,8 +55,38 @@ def select_items(
         c.score = score_cluster(c, settings.selection.extra_source_bonus)
 
     clusters.sort(key=lambda c: (c.score, c.items[0].published), reverse=True)
-    chosen = clusters[: settings.current_max_items]
+    chosen = spread_over_sources(clusters, settings.current_candidates)
     log.info(
-        "%d onderwerpen gevonden, top %d gekozen", len(clusters), len(chosen)
+        "%d onderwerpen gevonden, %d kandidaten naar Claude (max %d in bericht); "
+        "per bron: %s",
+        len(clusters), len(chosen), settings.current_max_items,
+        dict(Counter(src for c in chosen for src in sorted(c.sources))),
     )
+    return chosen
+
+
+def spread_over_sources(clusters: list[Cluster], limit: int) -> list[Cluster]:
+    """Kies `limit` kandidaten, verdeeld over de bronnen.
+
+    `clusters` is al gesorteerd op score. Onderwerpen die door meerdere bronnen
+    worden gemeld gaan altijd voor. De overige plekken worden om de beurt per
+    bron gevuld (bron met het beste item eerst), zodat één bron met een hoge
+    weging niet alle plekken inneemt en Claude artikelen uit verschillende
+    bronnen (en talen) naast elkaar ziet om samen te voegen.
+    """
+    multi = [c for c in clusters if len(c.sources) > 1]
+    chosen = multi[:limit]
+
+    queues: dict[str, deque[Cluster]] = {}
+    for c in clusters:
+        if len(c.sources) == 1:
+            queues.setdefault(next(iter(c.sources)), deque()).append(c)
+
+    while len(chosen) < limit and queues:
+        for source in list(queues):
+            if len(chosen) >= limit:
+                break
+            chosen.append(queues[source].popleft())
+            if not queues[source]:
+                del queues[source]
     return chosen
