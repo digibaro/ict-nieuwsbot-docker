@@ -6,10 +6,6 @@ sources:
   - name: Computable
     url: https://www.computable.nl/feed/
     weight: 1.0
-  # AG Connect: geen werkende RSS-URL gevonden (dec 2026); aanzetten zodra bekend.
-  # - name: AG Connect
-  #   url: https://www.agconnect.nl/...
-  #   weight: 1.0
   - name: Security.NL
     url: https://www.security.nl/rss/headlines.xml
     weight: 1.0
@@ -17,11 +13,14 @@ sources:
     url: https://www.theregister.com/headlines.atom
     weight: 1.0
   - name: Ars Technica
-    url: https://feeds.arstechnica.com/arstechnica/technology-lab
+    url: https://feeds.arstechnica.com/arstechnica/index
     weight: 1.0
   - name: The Verge
     url: https://www.theverge.com/rss/index.xml
     weight: 0.9
   - name: Bleeping Computer
     url: https://www.bleepingcomputer.com/feed/
+    weight: 1.0
+  - name: The Hacker News
+    url: https://thehackernews.com/feeds/posts/default
     weight: 1.0
