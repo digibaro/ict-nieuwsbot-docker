@@ -27,12 +27,48 @@ class InvalidResponse(Exception):
     """Antwoord is geen geldige JSON of voldoet niet aan het schema."""
 
 
+def tag_instruction(allowed_tags: list[str]) -> str:
+    if allowed_tags:
+        return (
+            "Kies 2 tot 5 tags die het beste bij de onderwerpen passen, uitsluitend "
+            "uit deze lijst (exact zo geschreven): " + ", ".join(allowed_tags) + "."
+        )
+    return (
+        "Geef 3 tot 6 korte Nederlandse tags (zelfstandige naamwoorden, kleine "
+        "letters, behalve eigennamen)."
+    )
+
+
 def build_system_prompt(template: str, settings: Settings) -> str:
     terms = ", ".join(settings.keep_english_terms) or "(geen)"
     return (
         template.replace("{{KEEP_ENGLISH_TERMS}}", terms)
         .replace("{{PERIODE}}", PERIODE[settings.frequency])
+        .replace("{{TAG_INSTRUCTIE}}", tag_instruction(settings.allowed_tags))
     )
+
+
+def build_schema(allowed_tags: list[str]) -> dict:
+    """JSON-schema voor het antwoord; tags beperkt tot de vaste lijst (enum)."""
+    schema = anthropic.transform_schema(Samenvatting)
+    if allowed_tags:
+        schema["properties"]["tags"]["items"] = {"type": "string", "enum": list(allowed_tags)}
+    return schema
+
+
+def filter_tags(tags: list[str], allowed_tags: list[str]) -> list[str]:
+    """Alleen tags uit de lijst, in de schrijfwijze van de lijst, zonder dubbelen."""
+    if not allowed_tags:
+        return tags
+    canonical = {t.casefold(): t for t in allowed_tags}
+    out: list[str] = []
+    for tag in tags:
+        c = canonical.get(tag.strip().casefold())
+        if c is None:
+            log.warning("Tag '%s' staat niet in allowed_tags; weggelaten", tag)
+        elif c not in out:
+            out.append(c)
+    return out
 
 
 def build_user_message(clusters: list[Cluster], settings: Settings, today: date) -> str:
@@ -75,7 +111,9 @@ def _response_text(response) -> str:
     return text
 
 
-def parse_and_check(text: str, allowed_urls: set[str]) -> Samenvatting:
+def parse_and_check(
+    text: str, allowed_urls: set[str], allowed_tags: list[str] | None = None
+) -> Samenvatting:
     """Valideer JSON tegen het schema en verwijder verzonnen bronlinks."""
     try:
         result = Samenvatting.model_validate_json(text)
@@ -96,6 +134,7 @@ def parse_and_check(text: str, allowed_urls: set[str]) -> Samenvatting:
     if not kept:
         raise InvalidResponse("geen onderwerpen met geldige bronlinks")
     result.onderwerpen = kept
+    result.tags = filter_tags(result.tags, allowed_tags or [])
     return result
 
 
@@ -121,7 +160,7 @@ def summarize(
             "effort": settings.claude.effort,
             "format": {
                 "type": "json_schema",
-                "schema": anthropic.transform_schema(Samenvatting),
+                "schema": build_schema(settings.allowed_tags),
             },
         },
     }
@@ -148,7 +187,9 @@ def summarize(
                 getattr(usage, "input_tokens", "?"), getattr(usage, "output_tokens", "?"),
             )
         try:
-            result = parse_and_check(_response_text(response), allowed_urls)
+            result = parse_and_check(
+                _response_text(response), allowed_urls, settings.allowed_tags
+            )
             log.info("Samenvatting ontvangen: %d onderwerpen", len(result.onderwerpen))
             return result
         except InvalidResponse as exc:

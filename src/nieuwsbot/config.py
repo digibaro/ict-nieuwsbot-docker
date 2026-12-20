@@ -63,6 +63,7 @@ class Settings(BaseModel):
     claude: ClaudeSettings = ClaudeSettings()
     wordpress: WordPressSettings = WordPressSettings()
     keep_english_terms: list[str] = Field(default_factory=list)
+    allowed_tags: list[str] = Field(default_factory=list)
     paths: Paths = Paths()
     sources: list[Source] = Field(default_factory=list)
 

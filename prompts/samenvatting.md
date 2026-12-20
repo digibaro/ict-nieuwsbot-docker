@@ -11,8 +11,7 @@ de nieuwsitems die de gebruiker aanlevert.
   ertoe doet.
 - Schrijf een titel voor het hele overzicht en een inleiding van 2 tot 3
   zinnen die de belangrijkste ontwikkelingen samenvat.
-- Geef 3 tot 6 korte Nederlandse tags (zelfstandige naamwoorden, kleine
-  letters, behalve eigennamen).
+- {{TAG_INSTRUCTIE}}
 
 ## Taal en stijl
 

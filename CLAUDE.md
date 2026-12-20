@@ -43,7 +43,9 @@ op WordPress plaatst.
 ### Prompt-eisen (prompts/samenvatting.md)
 Nederlands, zakelijke toon, eigen woorden, geen letterlijke citaten langer dan
 één zin, altijd bronvermelding met link, vaktermen uit `keep_english_terms`
-niet vertalen.
+niet vertalen. Tags kiest Claude uitsluitend uit `allowed_tags`
+(afgedwongen als `enum` in het JSON-schema en nagefilterd); een lege lijst
+betekent vrije tags.
 
 ### Kwaliteit en veiligheid
 - Logging naar `logs/` en console; duidelijke foutmelding als een sleutel

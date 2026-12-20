@@ -39,6 +39,34 @@ wordpress:
     - nieuws
   timeout_seconds: 30
 
+# Tags waaruit Claude per bericht 2-5 tags kiest (naast wordpress.tags).
+# Afgedwongen via het JSON-schema; leeg = vrije tags.
+allowed_tags:
+  - AI
+  - security
+  - cybercriminaliteit
+  - privacy
+  - cloud
+  - hosting
+  - datacenters
+  - hardware
+  - chips
+  - smartphones
+  - besturingssystemen
+  - software
+  - open source
+  - softwareontwikkeling
+  - netwerken
+  - telecom
+  - overheid
+  - regelgeving
+  - vitale infrastructuur
+  - bedrijfsleven
+  - overnames
+  - gaming
+  - wetenschap
+  - energie
+
 # Vaktermen die Claude niet vertaalt
 keep_english_terms:
   - cloud

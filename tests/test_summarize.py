@@ -10,7 +10,9 @@ from nieuwsbot.models import Cluster, FeedItem
 from nieuwsbot.summarize import (
     FALLBACK_BETA,
     SummarizeError,
+    build_schema,
     build_system_prompt,
+    filter_tags,
     summarize,
 )
 
@@ -176,3 +178,35 @@ def test_real_sdk_with_mocked_http(good_json):
     body = seen["body"]
     assert body["fallbacks"] == "default"
     assert body["output_config"]["format"]["schema"]["additionalProperties"] is False
+
+
+ALLOWED = ["security", "AI", "chips", "open source"]
+
+
+def test_schema_restricts_tags_to_enum():
+    schema = build_schema(ALLOWED)
+    assert schema["properties"]["tags"]["items"] == {"type": "string", "enum": ALLOWED}
+    free = build_schema([])
+    assert "enum" not in json.dumps(free)
+
+
+def test_prompt_lists_allowed_tags():
+    template = (ROOT / "prompts" / "samenvatting.md").read_text(encoding="utf-8")
+    prompt = build_system_prompt(template, settings(allowed_tags=ALLOWED))
+    assert "uitsluitend uit deze lijst" in prompt
+    assert "security, AI, chips, open source" in prompt
+    assert "Geef 3 tot 6" in build_system_prompt(template, settings())
+
+
+def test_filter_tags_canonicalizes_and_drops():
+    assert filter_tags(["Security", "ai", "kwantum", "security"], ALLOWED) == ["security", "AI"]
+    assert filter_tags(["vrij"], []) == ["vrij"]
+
+
+def test_summarize_applies_allowed_tags(good_json):
+    # fixture-tags: security, Microsoft, Nvidia -> alleen 'security' blijft
+    client = FakeClient([text_response(good_json)])
+    result = summarize(CLUSTERS, settings(allowed_tags=ALLOWED), client)
+    assert result.tags == ["security"]
+    sent = client.calls[0]["output_config"]["format"]["schema"]
+    assert sent["properties"]["tags"]["items"]["enum"] == ALLOWED
