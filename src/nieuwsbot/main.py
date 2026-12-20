@@ -10,7 +10,7 @@ from pathlib import Path
 
 import httpx
 
-from . import fetch, publish, render, select, summarize
+from . import fetch, group, publish, render, select, summarize
 from .config import ConfigError, Secrets, Settings, load_secrets, load_settings
 from .logging_setup import setup_logging
 from .store import Store
@@ -43,15 +43,19 @@ def run(
                 prepared = publish.verify_access(settings, secrets, transport=wp_transport)
             items = fetch.fetch_all(settings, client=feed_client, now=now)
             known = store.known_urls(i.url for i in items)
-            clusters = select.select_items(items, known, settings)
+            client = anthropic_client or summarize.make_client(
+                secrets.anthropic_api_key.get_secret_value()
+            )
+            grouper = (
+                (lambda cs: group.group_with_claude(cs, settings, client))
+                if settings.grouping.enabled else None
+            )
+            clusters = select.select_items(items, known, settings, grouper=grouper)
             if not clusters:
                 log.info("Geen nieuwe onderwerpen; niets te doen")
                 store.finish_run(run_id, "no_items", item_count=0)
                 return {"run_id": run_id, "status": "no_items"}
 
-            client = anthropic_client or summarize.make_client(
-                secrets.anthropic_api_key.get_secret_value()
-            )
             result = summarize.summarize(clusters, settings, client, today=now.date())
             body = render.render_html(result)
 

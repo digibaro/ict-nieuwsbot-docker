@@ -7,6 +7,8 @@ from collections import Counter, deque
 
 from rapidfuzz import fuzz, utils
 
+from typing import Callable
+
 from .config import Settings
 from .models import Cluster, FeedItem
 
@@ -44,13 +46,22 @@ def score_cluster(cluster: Cluster, extra_source_bonus: float) -> float:
     return sum(per_source.values()) + extra_source_bonus * (len(per_source) - 1)
 
 
+Grouper = Callable[[list[Cluster]], list[Cluster]]
+
+
 def select_items(
-    items: list[FeedItem], known_urls: set[str], settings: Settings
+    items: list[FeedItem],
+    known_urls: set[str],
+    settings: Settings,
+    grouper: Grouper | None = None,
 ) -> list[Cluster]:
+    """Nieuwe items -> fuzzy clusters -> (optioneel) grouper -> score -> kandidaten."""
     fresh = [i for i in items if i.url not in known_urls]
     log.info("%d nieuwe items (%d al eerder verwerkt)", len(fresh), len(items) - len(fresh))
 
     clusters = cluster_items(fresh, settings.selection.similarity_threshold)
+    if grouper is not None and len(clusters) > 1:
+        clusters = grouper(clusters)
     for c in clusters:
         c.score = score_cluster(c, settings.selection.extra_source_bonus)
 

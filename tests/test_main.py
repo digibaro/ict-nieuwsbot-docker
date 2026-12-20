@@ -27,13 +27,24 @@ SECRETS = Secrets(
 class SmartFakeClaude:
     """Bouwt een geldig antwoord op basis van de onderwerpen in de prompt."""
 
-    def __init__(self):
+    def __init__(self, groups=None):
         self.calls = []
+        self.group_calls = []
+        self.summary_calls = []
+        self.groups = groups or []
         self.beta = SimpleNamespace(messages=SimpleNamespace(create=self._create))
 
     def _create(self, **kwargs):
         self.calls.append(kwargs)
         content = kwargs["messages"][0]["content"]
+        if content.startswith("Artikelen (nummer"):          # groeperings-call
+            self.group_calls.append(kwargs)
+            return SimpleNamespace(
+                stop_reason="end_turn",
+                content=[SimpleNamespace(type="text", text=json.dumps({"groepen": self.groups}))],
+                usage=SimpleNamespace(input_tokens=1, output_tokens=1),
+            )
+        self.summary_calls.append(kwargs)
         payload = json.loads(content[content.index("["):])
         data = {
             "titel": "ICT-nieuws testoverzicht",
@@ -100,6 +111,7 @@ def settings(tmp_path):
             logs=tmp_path / "logs",
             output=tmp_path / "output",
             prompt=ROOT / "prompts" / "samenvatting.md",
+            group_prompt=ROOT / "prompts" / "groeperen.md",
         ),
     )
 
@@ -127,14 +139,14 @@ def test_full_run_then_nothing_new(settings, fixtures_dir):
     assert first["status"] == "success"
     assert first["post"]["id"] == 321
     assert len(wp.posts) == 1 and wp.posts[0]["status"] == "draft"
-    assert len(claude.calls) == 1
+    assert len(claude.summary_calls) == 1 and len(claude.group_calls) == 1
     # Twee Exchange-berichten (NL + EN) hebben verschillende titels; beide bronlinks
     # moeten in het bericht staan.
     assert "bron-b.example/2026/12/20/exchange-zero-day" in wp.posts[0]["content"]
 
     second = run(settings, SECRETS, feed_client=feed_client(fixtures_dir), **kw)
     assert second["status"] == "no_items"
-    assert len(claude.calls) == 1          # Claude niet opnieuw aangeroepen
+    assert len(claude.calls) == 2          # Claude niet opnieuw aangeroepen
     assert len(wp.posts) == 1
 
 
@@ -200,8 +212,9 @@ def make_project(tmp_path, env_text=None):
         "sources:\n  - name: A\n    url: https://bron-a.example/rss\n"
         "  - name: B\n    url: https://bron-b.example/atom\n", encoding="utf-8")
     (tmp_path / "prompts").mkdir()
-    (tmp_path / "prompts" / "samenvatting.md").write_text(
-        (ROOT / "prompts" / "samenvatting.md").read_text(encoding="utf-8"), encoding="utf-8")
+    for name in ("samenvatting.md", "groeperen.md"):
+        (tmp_path / "prompts" / name).write_text(
+            (ROOT / "prompts" / name).read_text(encoding="utf-8"), encoding="utf-8")
     env = tmp_path / ".env"
     if env_text is not None:
         env.write_text(env_text, encoding="utf-8")
@@ -238,7 +251,7 @@ def test_cli_dry_run_weekly(tmp_path, fixtures_dir, monkeypatch):
     assert code == EXIT_OK
     outputs = list((tmp_path / "output").glob("*-weekly.html"))
     assert len(outputs) == 1
-    assert "Ransomware" in claude.calls[0]["messages"][0]["content"]   # weekly-venster
+    assert "Ransomware" in claude.summary_calls[0]["messages"][0]["content"]   # weekly-venster
     log_text = (tmp_path / "logs" / "nieuwsbot.log").read_text(encoding="utf-8")
     assert "Dry-run" in log_text
     assert API_KEY not in log_text
@@ -266,6 +279,8 @@ def test_only_used_candidates_marked_processed(settings, fixtures_dir):
         def _create(self, **kwargs):
             resp = super()._create(**kwargs)
             data = json.loads(resp.content[0].text)
+            if "onderwerpen" not in data:      # groeperings-call ongemoeid laten
+                return resp
             data["onderwerpen"] = data["onderwerpen"][:1]
             resp.content[0].text = json.dumps(data)
             return resp
@@ -288,3 +303,39 @@ def test_used_items_includes_whole_cluster():
     result = Samenvatting(titel="T", inleiding="I", tags=[], onderwerpen=[
         {"kop": "k", "samenvatting": "s", "bronlinks": [{"naam": "A", "url": "https://a/1"}]}])
     assert used_items([c1, c2], result) == [("https://a/1", "x"), ("https://b/1", "x2")]
+
+
+def test_claude_grouping_merges_cross_language(settings, fixtures_dir):
+    """NL- en EN-titel over dezelfde Exchange-patch: Claude groepeert, één onderwerp."""
+    claude = SmartFakeClaude()
+
+    def groups_for(content):
+        lines = [l for l in content.splitlines() if " | " in l and l[0].isdigit()]
+        exch = sorted({int(l.split(" | ")[0]) for l in lines if "Exchange" in l})
+        return [exch] if len(exch) > 1 else []
+
+    original = claude._create
+
+    def create(**kwargs):
+        content = kwargs["messages"][0]["content"]
+        if content.startswith("Artikelen (nummer"):
+            claude.groups = groups_for(content)
+        return original(**kwargs)
+
+    claude.beta.messages.create = create
+    result = run(settings, SECRETS, dry_run=True, anthropic_client=claude,
+                 feed_client=feed_client(fixtures_dir), now=NOW)
+    assert result["status"] == "dry_run"
+    payload = claude.summary_calls[0]["messages"][0]["content"]
+    data = json.loads(payload[payload.index("["):])
+    exchange = [o for o in data if any("Exchange" in i["titel"] for i in o["items"])]
+    assert len(exchange) == 1 and len(exchange[0]["items"]) == 2
+    assert data[0] == exchange[0]                     # meeste bronnen voorop
+
+
+def test_grouping_disabled(settings, fixtures_dir):
+    settings.grouping.enabled = False
+    claude = SmartFakeClaude()
+    run(settings, SECRETS, dry_run=True, anthropic_client=claude,
+        feed_client=feed_client(fixtures_dir), now=NOW)
+    assert claude.group_calls == []

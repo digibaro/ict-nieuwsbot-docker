@@ -34,6 +34,15 @@ claude:
   # Server-side fallback naar een ander model als een verzoek wordt geweigerd
   fallbacks: true
 
+# Dubbel nieuws herkennen: alleen de titels gaan naar Claude, dat groepeert
+# artikelen over hetzelfde nieuwsfeit (ook NL + EN). Mislukt dit, dan gaat de
+# run verder met alleen de fuzzy match.
+grouping:
+  enabled: true
+  model: null          # null = zelfde model als claude.model
+  effort: low
+  max_tokens: 8000
+
 wordpress:
   status: publish        # draft | publish | pending | private
   category: ICT-nieuws
@@ -93,3 +102,4 @@ paths:
   logs: logs
   output: output
   prompt: prompts/samenvatting.md
+  group_prompt: prompts/groeperen.md

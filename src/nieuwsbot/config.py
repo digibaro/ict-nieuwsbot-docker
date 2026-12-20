@@ -41,6 +41,15 @@ class ClaudeSettings(BaseModel):
     fallbacks: bool = True
 
 
+class GroupingSettings(BaseModel):
+    """Dubbel nieuws herkennen met Claude op basis van titels."""
+
+    enabled: bool = True
+    model: str | None = None          # None = claude.model
+    effort: Literal["low", "medium", "high", "xhigh", "max"] = "low"
+    max_tokens: int = 8000
+
+
 class WordPressSettings(BaseModel):
     status: Literal["draft", "publish", "pending", "private"] = "draft"
     category: str | None = None
@@ -53,6 +62,7 @@ class Paths(BaseModel):
     logs: Path = Path("logs")
     output: Path = Path("output")
     prompt: Path = Path("prompts/samenvatting.md")
+    group_prompt: Path = Path("prompts/groeperen.md")
 
 
 class Settings(BaseModel):
@@ -62,6 +72,7 @@ class Settings(BaseModel):
     selection: SelectionSettings = SelectionSettings()
     fetch: FetchSettings = FetchSettings()
     claude: ClaudeSettings = ClaudeSettings()
+    grouping: GroupingSettings = GroupingSettings()
     wordpress: WordPressSettings = WordPressSettings()
     keep_english_terms: list[str] = Field(default_factory=list)
     allowed_tags: list[str] = Field(default_factory=list)

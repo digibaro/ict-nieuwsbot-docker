@@ -26,8 +26,13 @@ op WordPress plaatst.
    URL's worden pas als verwerkt opgeslagen na een geslaagde publicatie.
 3. `select.py`: bekende URL's overslaan, items over hetzelfde onderwerp
    samenvoegen (rapidfuzz op titel), scoren op bronweging en aantal bronnen,
-   top `max_items` kiezen.
-4. `summarize.py`: één call naar de Claude API met `prompts/samenvatting.md`.
+   `max_items × candidate_factor` kandidaten kiezen, verdeeld over de bronnen.
+   - `group.py` (tussen fuzzy match en scoren): alleen titels naar Claude
+     (effort low), dat groepeert artikelen over hetzelfde nieuwsfeit, ook NL+EN
+     (`prompts/groeperen.md`). Optioneel (`grouping.enabled`); bij een fout gaat
+     de run verder met alleen de fuzzy-groepen.
+4. `summarize.py`: één call naar de Claude API met `prompts/samenvatting.md`;
+   Claude voegt waar nodig verder samen en kiest maximaal `max_items` onderwerpen.
    Antwoord als JSON, gevalideerd met pydantic (`models.Samenvatting`:
    titel, inleiding, onderwerpen [kop, samenvatting, bronlinks], tags).
    Bij ongeldige JSON één keer opnieuw proberen. Bronlinks moeten in de invoer
