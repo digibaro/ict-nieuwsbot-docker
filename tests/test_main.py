@@ -66,11 +66,16 @@ def feed_client(fixtures_dir):
 
 
 class FakeWP:
-    def __init__(self, fail_posts=False):
+    def __init__(self, fail_posts=False, bad_auth=False):
         self.posts = []
         self.fail_posts = fail_posts
+        self.bad_auth = bad_auth
 
     def handler(self, request):
+        if self.bad_auth:
+            return httpx.Response(401, json={"code": "incorrect_password", "message": "Nope"})
+        if request.url.path.endswith("/users/me"):
+            return httpx.Response(200, json={"slug": "bot", "capabilities": {"edit_posts": True}})
         if request.url.path.endswith("/posts"):
             if self.fail_posts:
                 return httpx.Response(500, text="kapot")
@@ -140,6 +145,24 @@ def test_publish_failure_does_not_mark_processed(settings, fixtures_dir):
         assert s.known_urls(["https://bron-a.example/nieuws/nvidia-chip"]) == set()
         run_row = s.conn.execute("SELECT status, error FROM runs").fetchone()
     assert run_row[0] == "failed" and "500" in run_row[1]
+
+
+def test_bad_wp_login_stops_before_claude(settings, fixtures_dir):
+    claude, wp = SmartFakeClaude(), FakeWP(bad_auth=True)
+    fetched = []
+
+    def feed_handler(request):
+        fetched.append(request)
+        return httpx.Response(404)
+
+    with pytest.raises(Exception, match="incorrect_password"):
+        run(settings, SECRETS, anthropic_client=claude,
+            feed_client=httpx.Client(transport=httpx.MockTransport(feed_handler)),
+            wp_transport=httpx.MockTransport(wp.handler), now=NOW)
+    assert claude.calls == []      # geen tokens verbruikt
+    assert fetched == []           # feeds niet eens opgehaald
+    with Store(settings.paths.database) as s:
+        assert s.get_run(1)["status"] == "failed"
 
 
 # --- CLI -----------------------------------------------------------------

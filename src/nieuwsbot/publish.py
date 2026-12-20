@@ -44,10 +44,28 @@ class WordPressClient:
             raise PublishError(f"WordPress onbereikbaar ({method} {path}): {exc}") from exc
         if resp.status_code in (401, 403):
             raise PublishError(
-                f"WordPress weigert toegang ({resp.status_code}) bij {method} {path}: "
-                "controleer WP_USER en WP_APP_PASSWORD en de rechten van de gebruiker."
+                f"WordPress weigert toegang ({resp.status_code}{_wp_error(resp)}) bij "
+                f"{method} {path}: controleer WP_USER en WP_APP_PASSWORD (een "
+                "applicatiewachtwoord heeft 24 tekens) en de rechten van de gebruiker."
             )
         return resp
+
+    def check_access(self, status: str) -> str:
+        """Controleer inlog en rechten; geeft de gebruikersnaam terug."""
+        resp = self._request("GET", "/users/me", params={"context": "edit"})
+        if resp.status_code != 200:
+            raise PublishError(
+                f"Inlogcontrole mislukt: {resp.status_code}{_wp_error(resp)}"
+            )
+        me = _json(resp)
+        caps = me.get("capabilities") or {}
+        needed = "publish_posts" if status == "publish" else "edit_posts"
+        if not caps.get(needed):
+            raise PublishError(
+                f"WordPress-gebruiker '{me.get('slug', '?')}' mist het recht '{needed}' "
+                f"dat nodig is voor status '{status}'."
+            )
+        return str(me.get("slug") or me.get("name") or "?")
 
     def _find_or_create_term(self, taxonomy: str, name: str) -> int:
         resp = self._request("GET", f"/{taxonomy}", params={"search": name, "per_page": 100})
@@ -96,6 +114,34 @@ def _json(resp: httpx.Response) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def _wp_error(resp: httpx.Response) -> str:
+    """WordPress-foutcode en -melding, bijv. ', incorrect_password: ...'."""
+    body = _json(resp)
+    code, message = body.get("code"), body.get("message")
+    if not code:
+        return ""
+    return f", {code}: {html.unescape(str(message or ''))[:200]}".rstrip(": ")
+
+
+def _client(settings: Settings, secrets: Secrets,
+            transport: httpx.BaseTransport | None) -> WordPressClient:
+    secrets.require("wp_url", "wp_user", "wp_app_password")
+    return WordPressClient(
+        str(secrets.wp_url), secrets.wp_user,
+        secrets.wp_app_password.get_secret_value(),
+        timeout=settings.wordpress.timeout_seconds, transport=transport,
+    )
+
+
+def verify_access(
+    settings: Settings, secrets: Secrets, transport: httpx.BaseTransport | None = None
+) -> None:
+    """Controleer vooraf of de bot kan inloggen en mag plaatsen."""
+    with _client(settings, secrets, transport) as client:
+        user = client.check_access(settings.wordpress.status)
+    log.info("WordPress-inlog in orde (gebruiker %s)", user)
+
+
 def merge_tags(config_tags: list[str], claude_tags: list[str]) -> list[str]:
     seen: set[str] = set()
     out: list[str] = []
@@ -115,13 +161,8 @@ def publish(
     transport: httpx.BaseTransport | None = None,
 ) -> dict:
     """Plaats het bericht; geeft {'id', 'link', 'status'} terug."""
-    secrets.require("wp_url", "wp_user", "wp_app_password")
     wp = settings.wordpress
-    with WordPressClient(
-        str(secrets.wp_url), secrets.wp_user,
-        secrets.wp_app_password.get_secret_value(),
-        timeout=wp.timeout_seconds, transport=transport,
-    ) as client:
+    with _client(settings, secrets, transport) as client:
         categories = [client.category_id(wp.category)] if wp.category else []
         tags = [client.tag_id(t) for t in merge_tags(wp.tags, summary.tags)]
         post = client.create_post(summary.titel, content_html, wp.status, categories, tags)

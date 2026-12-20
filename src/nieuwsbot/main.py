@@ -36,6 +36,9 @@ def run(
         run_id = store.start_run(settings.frequency, dry_run)
         log.info("Run %d gestart (%s%s)", run_id, settings.frequency, ", dry-run" if dry_run else "")
         try:
+            if not dry_run:
+                # Vóór ophalen en de (betaalde) Claude-call: kan de bot wel posten?
+                publish.verify_access(settings, secrets, transport=wp_transport)
             items = fetch.fetch_all(settings, client=feed_client, now=now)
             known = store.known_urls(i.url for i in items)
             clusters = select.select_items(items, known, settings)

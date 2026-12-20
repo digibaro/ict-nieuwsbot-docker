@@ -7,7 +7,7 @@ import pytest
 
 from nieuwsbot.config import ConfigError, Secrets, Settings
 from nieuwsbot.models import Samenvatting
-from nieuwsbot.publish import PublishError, merge_tags, publish
+from nieuwsbot.publish import PublishError, merge_tags, publish, verify_access
 
 def wp_settings() -> Settings:
     s = Settings()
@@ -29,6 +29,7 @@ class FakeWordPress:
             "categories": [{"id": 5, "name": "ICT-nieuws"}],
             "tags": [{"id": 11, "name": "ICT"}, {"id": 12, "name": "Security &amp; Privacy"}],
         }
+        self.caps = {"edit_posts": True, "publish_posts": True}
         self.next_id = 100
         self.posts = []
         self.requests = []
@@ -37,8 +38,13 @@ class FakeWordPress:
         self.requests.append(request)
         expected = "Basic " + base64.b64encode(b"bot:abcd efgh ijkl").decode()
         if request.headers.get("authorization") != expected:
-            return httpx.Response(401, json={"code": "rest_not_logged_in"})
+            return httpx.Response(401, json={
+                "code": "incorrect_password",
+                "message": "The provided password is an invalid application password.",
+            })
         path = request.url.path.removeprefix("/wp-json/wp/v2/")
+        if path == "users/me":
+            return httpx.Response(200, json={"slug": "bot", "capabilities": self.caps})
         if path in self.terms and request.method == "GET":
             q = request.url.params.get("search", "").lower()
             return httpx.Response(
@@ -121,7 +127,7 @@ def test_term_exists_response():
 def test_auth_error_is_clear():
     bad = Secrets(wp_url="https://wp.example.nl", wp_user="bot", wp_app_password="fout")
     wp = FakeWordPress()
-    with pytest.raises(PublishError, match="WP_APP_PASSWORD") as exc:
+    with pytest.raises(PublishError, match="401, incorrect_password: The provided") as exc:
         publish(summary(), "<p/>", Settings(), bad, transport=httpx.MockTransport(wp.handler))
     assert "fout" not in str(exc.value).replace("WP_APP_PASSWORD", "")
 
@@ -148,3 +154,27 @@ def test_missing_secrets():
 
 def test_merge_tags():
     assert merge_tags(["ICT", "nieuws"], ["ict", "Cloud", " ", "cloud"]) == ["ICT", "nieuws", "Cloud"]
+
+
+def test_verify_access_ok():
+    wp = FakeWordPress()
+    verify_access(wp_settings(), SECRETS, transport=httpx.MockTransport(wp.handler))
+    assert wp.requests[0].url.path == "/wp-json/wp/v2/users/me"
+    assert wp.requests[0].url.params["context"] == "edit"
+
+
+def test_verify_access_bad_password():
+    bad = Secrets(wp_url="https://wp.example.nl", wp_user="bot", wp_app_password="fout")
+    with pytest.raises(PublishError, match="incorrect_password"):
+        verify_access(wp_settings(), bad,
+                      transport=httpx.MockTransport(FakeWordPress().handler))
+
+
+def test_verify_access_missing_capability():
+    wp = FakeWordPress()
+    wp.caps = {"edit_posts": True, "publish_posts": False}
+    s = wp_settings()
+    verify_access(s, SECRETS, transport=httpx.MockTransport(wp.handler))  # draft mag
+    s.wordpress.status = "publish"
+    with pytest.raises(PublishError, match="publish_posts"):
+        verify_access(s, SECRETS, transport=httpx.MockTransport(wp.handler))

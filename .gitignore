@@ -12,3 +12,10 @@ __pycache__/
 .pytest_cache/
 build/
 dist/
+
+# Editor-bestanden (kunnen geheimen bevatten, bijv. .env.swp)
+*.swp
+*.swo
+*~
+.env.*
+!.env.example
