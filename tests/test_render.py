@@ -10,7 +10,7 @@ def load(fixtures_dir):
 
 def test_structure(fixtures_dir):
     html = render_html(load(fixtures_dir))
-    assert html.count("<h2>") == 2
+    assert html.count("<h2 id=") == 2
     assert html.startswith("<p>Microsoft dicht")
     # bronlinks direct onder het eigen onderwerp
     h2_nvidia = html.index("Nvidia toont")
@@ -42,3 +42,46 @@ def test_document(fixtures_dir):
     assert doc.startswith("<!DOCTYPE html>")
     assert "<h1>ICT-nieuws van 20 december 2026</h1>" in doc
     assert "Tags: security, Microsoft, Nvidia" in doc
+
+
+def make(n, weekly=False, **layout):
+    from nieuwsbot.config import Settings
+    s = Settings(frequency="weekly" if weekly else "daily")
+    for k, v in layout.items():
+        setattr(s.layout, k, v)
+    summary = Samenvatting(
+        titel="T", inleiding="Inleiding", tags=[],
+        onderwerpen=[{"kop": f"Kop {i}", "samenvatting": f"Tekst {i}.",
+                      "bronlinks": [{"naam": "A", "url": f"https://a/{i}"}]}
+                     for i in range(1, n + 1)],
+    )
+    return render_html(summary, s)
+
+
+def test_toc_daily():
+    html = make(5)
+    assert '<div class="inhoudsopgave">' in html
+    assert html.index("Inleiding") < html.index("inhoudsopgave") < html.index('<h2 id="onderwerp-1">')
+    for i in range(1, 6):
+        assert f'<a href="#onderwerp-{i}">Kop {i}</a>' in html
+        assert f'<h2 id="onderwerp-{i}">Kop {i}</h2>' in html
+
+
+def test_no_toc_for_few_topics_or_disabled():
+    assert "inhoudsopgave" not in make(3)
+    assert "inhoudsopgave" not in make(6, toc=False)
+
+
+def test_weekly_highlights_and_rest():
+    html = make(8, weekly=True, weekly_highlights=5)
+    assert html.count("<h2 id=\"onderwerp-") == 5
+    assert '<h2 id="verder-in-het-nieuws">Verder in het nieuws</h2>' in html
+    assert html.count("<li><strong>") == 3
+    assert '<li><strong>Kop 6</strong>: Tekst 6. <span class="bronnen">(<a href="https://a/6"' in html
+    assert '<a href="#verder-in-het-nieuws">Verder in het nieuws</a>' in html
+    assert '<a href="#onderwerp-6">' not in html
+
+
+def test_weekly_with_few_topics_has_no_rest_section():
+    html = make(4, weekly=True, weekly_highlights=5)
+    assert "Verder in het nieuws" not in html

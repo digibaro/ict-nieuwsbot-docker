@@ -16,9 +16,12 @@ de nieuwsitems die de gebruiker aanlevert.
   door meerdere bronnen wordt gemeld en aan nieuws met grote impact voor
   IT-professionals in Nederland en Europa. Laat onderwerpen weg die geen
   ICT-nieuws zijn. Zet de belangrijkste onderwerpen bovenaan.
-- Schrijf per onderwerp een korte, informatieve kop en een samenvatting van
-  2 tot 4 zinnen: wat er is gebeurd, voor wie het relevant is en waarom het
-  ertoe doet.
+- Zorg voor variatie: hoogstens {{MAX_SECURITY}} onderwerpen mogen
+  hoofdzakelijk over security of cybercrime gaan (lekken, hacks, datalekken,
+  malware). Markeer die onderwerpen met `security: true`, alle andere met
+  `security: false`. Kies voor de overige plekken het belangrijkste nieuws
+  over andere ICT-thema's.
+- {{OPZET}}
 - Schrijf een titel voor het hele overzicht en een inleiding van 2 tot 3
   zinnen die de belangrijkste ontwikkelingen samenvat.
 - {{TAG_INSTRUCTIE}}

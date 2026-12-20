@@ -5,40 +5,79 @@ from __future__ import annotations
 from html import escape
 from urllib.parse import urlsplit
 
-from .models import Samenvatting
+from .config import Settings
+from .models import Onderwerp, Samenvatting
 
 
 def _safe_url(url: str) -> str | None:
     return url if urlsplit(url).scheme in ("http", "https") else None
 
 
-def render_html(s: Samenvatting) -> str:
-    """Body-HTML voor een WordPress-bericht (titel gaat apart naar de API)."""
-    parts: list[str] = [f"<p>{escape(s.inleiding)}</p>"]
-    for o in s.onderwerpen:
-        parts.append(f"<h2>{escape(o.kop)}</h2>")
-        parts.append(f"<p>{escape(o.samenvatting)}</p>")
-        links = []
-        for b in o.bronlinks:
-            url = _safe_url(b.url)
-            if url is None:
-                continue
-            links.append(
-                f'<a href="{escape(url, quote=True)}" target="_blank" '
-                f'rel="noopener noreferrer">{escape(b.naam)}</a>'
-            )
+def _links(o: Onderwerp) -> str:
+    links = []
+    for b in o.bronlinks:
+        url = _safe_url(b.url)
+        if url is None:
+            continue
+        links.append(
+            f'<a href="{escape(url, quote=True)}" target="_blank" '
+            f'rel="noopener noreferrer">{escape(b.naam)}</a>'
+        )
+    return " · ".join(links)
+
+
+def _toc(entries: list[tuple[str, str]]) -> str:
+    items = "".join(f'<li><a href="#{a}">{escape(t)}</a></li>' for a, t in entries)
+    return (f'<div class="inhoudsopgave"><p><strong>In dit bericht</strong></p>'
+            f"<ul>{items}</ul></div>")
+
+
+def render_html(s: Samenvatting, settings: Settings | None = None) -> str:
+    """Body-HTML voor een WordPress-bericht (titel gaat apart naar de API).
+
+    daily: elk onderwerp een <h2> met tekst en bronnen.
+    weekly: de eerste `weekly_highlights` onderwerpen zo, de rest kort in een
+    lijst onder "Verder in het nieuws".
+    """
+    settings = settings or Settings()
+    layout = settings.layout
+    weekly = settings.frequency == "weekly"
+    highlights = s.onderwerpen[: layout.weekly_highlights] if weekly else s.onderwerpen
+    rest = s.onderwerpen[layout.weekly_highlights:] if weekly else []
+
+    body: list[str] = []
+    toc: list[tuple[str, str]] = []
+    for n, o in enumerate(highlights, 1):
+        anchor = f"onderwerp-{n}"
+        toc.append((anchor, o.kop))
+        body.append(f'<h2 id="{anchor}">{escape(o.kop)}</h2>')
+        body.append(f"<p>{escape(o.samenvatting)}</p>")
+        links = _links(o)
         if links:
-            parts.append(f'<p class="bronnen"><em>Bronnen:</em> {" · ".join(links)}</p>')
-    return "\n".join(parts) + "\n"
+            body.append(f'<p class="bronnen"><em>Bronnen:</em> {links}</p>')
+    if rest:
+        toc.append(("verder-in-het-nieuws", "Verder in het nieuws"))
+        body.append('<h2 id="verder-in-het-nieuws">Verder in het nieuws</h2>')
+        body.append('<ul class="verder-in-het-nieuws">')
+        for o in rest:
+            links = _links(o)
+            bron = f' <span class="bronnen">({links})</span>' if links else ""
+            body.append(f"<li><strong>{escape(o.kop)}</strong>: {escape(o.samenvatting)}{bron}</li>")
+        body.append("</ul>")
+
+    parts = [f"<p>{escape(s.inleiding)}</p>"]
+    if layout.toc and len(s.onderwerpen) >= layout.toc_min_topics:
+        parts.append(_toc(toc))
+    return "\n".join(parts + body) + "\n"
 
 
-def render_document(s: Samenvatting) -> str:
+def render_document(s: Samenvatting, settings: Settings | None = None) -> str:
     """Volledig HTML-document voor --dry-run-uitvoer."""
     return (
         "<!DOCTYPE html>\n<html lang=\"nl\">\n<head>\n<meta charset=\"utf-8\">\n"
         f"<title>{escape(s.titel)}</title>\n</head>\n<body>\n"
         f"<h1>{escape(s.titel)}</h1>\n"
-        + render_html(s)
+        + render_html(s, settings)
         + f"<p><small>Tags: {escape(', '.join(s.tags))}</small></p>\n"
         "</body>\n</html>\n"
     )

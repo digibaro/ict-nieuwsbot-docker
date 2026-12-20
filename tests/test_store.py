@@ -80,3 +80,26 @@ def test_mark_processed_unknown_run():
     import pytest
     with Store(":memory:") as s, pytest.raises(ValueError):
         s.mark_processed([("https://a/1", "x")], 99)
+
+
+def test_prune_old_urls():
+    with Store(":memory:") as s:
+        r = s.start_run("daily")
+        s.mark_processed([("https://new/1", "n")], r)
+        s.conn.execute("INSERT INTO processed_urls VALUES ('https://old/1','daily','o',?, '2026-10-01T00:00:00+00:00')", (r,))
+        assert s.prune(30) == 1
+        assert s.known_urls(["https://old/1", "https://new/1"], "daily") == {"https://new/1"}
+
+
+def test_has_success_on():
+    from datetime import datetime
+    with Store(":memory:") as s:
+        today = datetime.now().astimezone().date()
+        r = s.start_run("daily")
+        assert s.has_success_on("daily", today) is None
+        s.finish_run(r, "success")
+        assert s.has_success_on("daily", today) == r
+        assert s.has_success_on("weekly", today) is None
+        d = s.start_run("daily", dry_run=True); s.finish_run(d, "success")
+        f = s.start_run("weekly"); s.finish_run(f, "failed")
+        assert s.has_success_on("weekly", today) is None

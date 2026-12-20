@@ -51,6 +51,9 @@ class Onderwerp(BaseModel):
     kop: str
     samenvatting: str
     bronlinks: list[Bronlink]
+    security: bool = Field(
+        False, description="true als het onderwerp hoofdzakelijk over security of cybercrime gaat"
+    )
 
 
 class Samenvatting(BaseModel):

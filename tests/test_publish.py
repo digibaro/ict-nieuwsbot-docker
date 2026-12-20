@@ -31,6 +31,7 @@ class FakeWordPress:
         }
         self.caps = {"edit_posts": True, "publish_posts": True}
         self.can_create_terms = True
+        self.uploads = []
         self.next_id = 100
         self.posts = []
         self.requests = []
@@ -61,6 +62,9 @@ class FakeWordPress:
             self.next_id += 1
             self.terms[path].append({"id": self.next_id, "name": name})
             return httpx.Response(201, json={"id": self.next_id, "name": name})
+        if path == "media" and request.method == "POST":
+            self.uploads.append(request)
+            return httpx.Response(201, json={"id": 555, "source_url": "https://wp/img.jpg"})
         if path == "posts" and request.method == "POST":
             body = json.loads(request.content)
             self.posts.append(body)
@@ -212,3 +216,48 @@ def test_publish_with_prepared_skips_config_lookups():
     assert [r.method for r in wp.requests] == ["POST"]   # alleen de post zelf
     assert wp.posts[0]["categories"] == [5]
     assert wp.posts[0]["tags"] == [11, 50]
+
+
+def test_post_has_slug_excerpt_and_featured_media():
+    from datetime import date
+    wp = FakeWordPress()
+    s = wp_settings()
+    s.wordpress.featured_media = 555
+    publish(summary(), "<p/>", s, SECRETS, transport=httpx.MockTransport(wp.handler),
+            day=date(2026, 12, 21))
+    post = wp.posts[0]
+    assert post["slug"] == "ict-nieuws-dagelijks-2026-12-21"
+    assert post["excerpt"] == "Inleiding"
+    assert post["featured_media"] == 555
+
+
+def test_weekly_slug_and_no_extras():
+    from datetime import date
+    wp = FakeWordPress()
+    s = wp_settings()
+    s.frequency = "weekly"
+    s.wordpress.excerpt = False
+    publish(summary(), "<p/>", s, SECRETS, transport=httpx.MockTransport(wp.handler),
+            day=date(2026, 12, 21))
+    post = wp.posts[0]
+    assert post["slug"] == "ict-nieuws-weekoverzicht-2026-12-21"
+    assert "excerpt" not in post and "featured_media" not in post
+
+
+def test_upload_media(tmp_path):
+    from nieuwsbot.publish import upload_media
+    img = tmp_path / "logo.png"
+    img.write_bytes(b"\x89PNG fake")
+    wp = FakeWordPress()
+    media = upload_media(img, wp_settings(), SECRETS, transport=httpx.MockTransport(wp.handler))
+    assert media == {"id": 555, "url": "https://wp/img.jpg"}
+    req = wp.uploads[0]
+    assert req.headers["content-type"] == "image/png"
+    assert 'filename="logo.png"' in req.headers["content-disposition"]
+    assert req.content == b"\x89PNG fake"
+
+
+def test_upload_media_missing_file(tmp_path):
+    from nieuwsbot.publish import upload_media
+    with pytest.raises(PublishError, match="niet gevonden"):
+        upload_media(tmp_path / "nee.png", wp_settings(), SECRETS)

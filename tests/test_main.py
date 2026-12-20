@@ -102,6 +102,12 @@ class FakeWP:
 
 @pytest.fixture
 def settings(tmp_path):
+    s = _settings(tmp_path)
+    s.linkcheck.enabled = False        # eigen tests in test_linkcheck.py
+    return s
+
+
+def _settings(tmp_path):
     return Settings(
         sources=[Source(name="A", url="https://bron-a.example/rss", weight=1.2),
                  Source(name="B", url="https://bron-b.example/atom")],
@@ -125,7 +131,7 @@ def test_dry_run(settings, fixtures_dir):
     out = Path(result["output"])
     assert out.name == "2026-12-20-daily.html"
     html = out.read_text(encoding="utf-8")
-    assert "<h2>" in html and 'href="https://bron-a.example/nieuws/nvidia-chip"' in html
+    assert "<h2 id=" in html and 'href="https://bron-a.example/nieuws/nvidia-chip"' in html
     assert wp.posts == []
     with Store(settings.paths.database) as s:
         assert s.known_urls(["https://bron-a.example/nieuws/nvidia-chip"], "daily") == set()
@@ -144,7 +150,10 @@ def test_full_run_then_nothing_new(settings, fixtures_dir):
     # moeten in het bericht staan.
     assert "bron-b.example/2026/12/20/exchange-zero-day" in wp.posts[0]["content"]
 
-    second = run(settings, SECRETS, feed_client=feed_client(fixtures_dir), **kw)
+    blocked = run(settings, SECRETS, feed_client=feed_client(fixtures_dir), **kw)
+    assert blocked["status"] == "already_posted"          # zelfde dag: niet nog eens
+
+    second = run(settings, SECRETS, feed_client=feed_client(fixtures_dir), force=True, **kw)
     assert second["status"] == "no_items"
     assert len(claude.calls) == 2          # Claude niet opnieuw aangeroepen
     assert len(wp.posts) == 1
@@ -197,7 +206,7 @@ def test_publish_failure_saves_html(settings, fixtures_dir):
             wp_transport=httpx.MockTransport(FakeWP(fail_posts=True).handler), now=NOW)
     out = settings.paths.output / "2026-12-20-daily-niet-gepubliceerd.html"
     assert out.exists()
-    assert "<h2>" in out.read_text(encoding="utf-8")
+    assert "<h2 id=" in out.read_text(encoding="utf-8")
 
 
 # --- CLI -----------------------------------------------------------------
@@ -353,3 +362,65 @@ def test_weekly_not_blocked_by_daily(settings, fixtures_dir):
                  feed_client=feed_client(fixtures_dir), **kw)
     assert result["status"] == "success"
     assert "nvidia-chip" in claude.summary_calls[0]["messages"][0]["content"]
+
+
+def test_dry_run_not_blocked_by_earlier_post(settings, fixtures_dir):
+    kw = dict(wp_transport=httpx.MockTransport(FakeWP().handler), now=NOW)
+    run(settings, SECRETS, anthropic_client=SmartFakeClaude(),
+        feed_client=feed_client(fixtures_dir), **kw)
+    res = run(settings, SECRETS, dry_run=True, anthropic_client=SmartFakeClaude(),
+              feed_client=feed_client(fixtures_dir), now=NOW)
+    assert res["status"] in ("dry_run", "no_items")
+
+
+def test_cli_status_override(tmp_path, fixtures_dir, monkeypatch):
+    cfg, env = make_project(tmp_path, env_text=(
+        f"ANTHROPIC_API_KEY={API_KEY}\nWP_URL=https://wp.example.nl\nWP_USER=bot\n"
+        "WP_APP_PASSWORD=wp-geheim-pass\n"))
+    seen = {}
+
+    def fake_run(settings, secrets, dry_run=False, force=False, **kw):
+        seen["status"], seen["force"] = settings.wordpress.status, force
+        return {"status": "success"}
+
+    monkeypatch.setattr(main_mod, "run", fake_run)
+    assert main(["run", "--status", "draft", "--force",
+                 "--config-dir", str(cfg), "--env-file", str(env)]) == EXIT_OK
+    assert seen == {"status": "draft", "force": True}
+
+
+def test_cli_reset(tmp_path, capsys, monkeypatch):
+    cfg, env = make_project(tmp_path, env_text="")
+    db = tmp_path / "data" / "nieuwsbot.db"
+    with Store(db) as s:
+        d, w = s.start_run("daily"), s.start_run("weekly")
+        s.mark_processed([("https://a/1", "x"), ("https://a/2", "y")], d)
+        s.mark_processed([("https://a/1", "x")], w)
+
+    monkeypatch.setattr("builtins.input", lambda prompt: "n")
+    assert main(["reset", "--frequency", "daily", "--config-dir", str(cfg)]) == EXIT_OK
+    assert "Afgebroken" in capsys.readouterr().out
+
+    assert main(["reset", "--frequency", "daily", "--yes", "--config-dir", str(cfg)]) == EXIT_OK
+    assert "2 verwerkte artikelen gewist (daily)" in capsys.readouterr().out
+    with Store(db) as s:
+        assert s.known_urls(["https://a/1"], "weekly") == {"https://a/1"}
+
+    monkeypatch.setattr("builtins.input", lambda prompt: "ja")
+    assert main(["reset", "--frequency", "all", "--config-dir", str(cfg)]) == EXIT_OK
+    assert "1 verwerkte artikelen gewist" in capsys.readouterr().out
+
+
+def test_linkcheck_in_pipeline(settings, fixtures_dir):
+    settings.linkcheck.enabled = True
+    dead = "https://bron-a.example/nieuws/nvidia-chip"
+
+    def handler(request):
+        return httpx.Response(404 if str(request.url) == dead else 200)
+
+    res = run(settings, SECRETS, dry_run=True, anthropic_client=SmartFakeClaude(),
+              feed_client=feed_client(fixtures_dir), now=NOW,
+              link_client=httpx.Client(transport=httpx.MockTransport(handler)))
+    html = Path(res["output"]).read_text(encoding="utf-8")
+    assert dead not in html
+    assert "bron-b.example" in html

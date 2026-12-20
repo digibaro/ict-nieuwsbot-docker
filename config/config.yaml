@@ -22,6 +22,12 @@ selection:
   # Claude krijgt max_items x deze factor kandidaten, voegt nieuws over hetzelfde
   # onderwerp samen (ook over talen heen) en kiest daarna de top max_items.
   candidate_factor: 2
+  # Maximaal dit deel van de onderwerpen mag over security/cybercrime gaan
+  # (daily 8 -> 4, weekly 12 -> 6).
+  max_security_share: 0.5
+  # Kwaliteitscontrole: hoogstens zoveel woorden achter elkaar letterlijk uit een
+  # bron (ongeveer één zin). Meer -> Claude moet herschrijven.
+  max_copied_words: 20
 
 fetch:
   timeout_seconds: 20
@@ -39,9 +45,24 @@ claude:
 # run verder met alleen de fuzzy match.
 grouping:
   enabled: true
-  model: null          # null = zelfde model als claude.model
+  # null = zelfde model als claude.model (Opus 5.5). Haiku 5.5 kan ook
+  # (claude-haiku-5-5), maar vond in een test (20-12-2026, 245 titels) 13 i.p.v.
+  # 17 groepen en miste juist NL+EN-koppels; besparing ~4 cent per weekly run.
+  model: null
   effort: low
   max_tokens: 8000
+
+# Bronlinks vóór publicatie controleren; 404/410 eruit (netwerkfouten: link blijft)
+linkcheck:
+  enabled: true
+  timeout_seconds: 10
+
+# Opmaak van het bericht
+layout:
+  toc: true                # inhoudsopgave met links naar de onderwerpen
+  toc_min_topics: 4        # alleen bij minstens zoveel onderwerpen
+  weekly_highlights: 5     # weekly: zoveel hoogtepunten uitgebreid, de rest kort
+                           # onder "Verder in het nieuws"
 
 wordpress:
   status: publish        # draft | publish | pending | private
@@ -50,6 +71,16 @@ wordpress:
     - ICT
     - nieuws
   timeout_seconds: 30
+  # Slug: <prefix>-dagelijks-2026-12-20 of <prefix>-weekoverzicht-2026-12-20
+  slug_prefix: ict-nieuws
+  # Inleiding als uittreksel (excerpt) meesturen
+  excerpt: true
+  # Media-id van de uitgelichte afbeelding (null = geen). Eenmalig uploaden met:
+  #   .venv/bin/nieuwsbot media-upload pad/naar/afbeelding.jpg
+  featured_media: null
+
+# Verwerkte artikelen worden zo lang onthouden (daarna opgeruimd).
+retention_days: 30
 
 # Tags waaruit Claude per bericht 2-5 tags kiest (naast wordpress.tags).
 # Afgedwongen via het JSON-schema; leeg = vrije tags.

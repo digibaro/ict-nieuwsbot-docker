@@ -37,13 +37,26 @@ op WordPress plaatst.
    titel, inleiding, onderwerpen [kop, samenvatting, bronlinks], tags).
    Bij ongeldige JSON één keer opnieuw proberen. Bronlinks moeten in de invoer
    voorkomen.
-5. `render.py`: JSON naar WordPress-HTML (`<h2>` per onderwerp, bronlinks
-   onder elk onderwerp). Alle tekst escapen.
+   Controles na ontvangst: hoogstens `max_security_share` security-onderwerpen
+   (veld `security` in het schema) en geen letterlijk overgenomen reeksen van meer
+   dan `max_copied_words` woorden (`quality.py`; eerst opnieuw proberen, daarna
+   onderwerp weglaten).
+   - `linkcheck.py`: bronlinks controleren; alleen 404/410 telt als dood.
+5. `render.py`: JSON naar WordPress-HTML (`<h2 id=…>` per onderwerp, bronlinks
+   onder elk onderwerp, inhoudsopgave vanaf `layout.toc_min_topics`). Weekly:
+   `layout.weekly_highlights` uitgebreid, de rest kort onder "Verder in het
+   nieuws". Alle tekst escapen.
 6. `publish.py`: `POST /wp-json/wp/v2/posts` met applicatiewachtwoord
    (basic auth); status, categorie en tags uit config; categorie en tags
-   zoeken of aanmaken via de REST API.
-7. `main.py`: CLI `nieuwsbot run [--dry-run] [--frequency daily|weekly]`.
-   `--dry-run` post niets en schrijft de HTML naar `output/`.
+   zoeken of aanmaken via de REST API. Ook slug, excerpt en (optioneel)
+   `featured_media`.
+7. `main.py`: CLI
+   - `nieuwsbot run [--dry-run] [--frequency daily|weekly] [--status …] [--force]`:
+     `--dry-run` post niets en schrijft de HTML naar `output/`; zonder `--force`
+     wordt er per frequentie hoogstens één bericht per dag geplaatst.
+   - `nieuwsbot reset --frequency daily|weekly|all [--yes]`: geheugen wissen.
+   - `nieuwsbot media-upload <bestand>`: afbeelding uploaden voor `featured_media`.
+   Verwerkte URL's ouder dan `retention_days` worden bij elke run opgeruimd.
 
 ### Prompt-eisen (prompts/samenvatting.md)
 Nederlands, zakelijke toon, eigen woorden, geen letterlijke citaten langer dan

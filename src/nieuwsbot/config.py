@@ -27,6 +27,8 @@ class SelectionSettings(BaseModel):
     similarity_threshold: int = Field(80, ge=0, le=100)
     extra_source_bonus: float = 0.5
     candidate_factor: float = Field(2.0, ge=1.0)
+    max_security_share: float = Field(0.5, ge=0.0, le=1.0)
+    max_copied_words: int = Field(20, ge=5)
 
 
 class FetchSettings(BaseModel):
@@ -50,11 +52,25 @@ class GroupingSettings(BaseModel):
     max_tokens: int = 8000
 
 
+class LinkCheckSettings(BaseModel):
+    enabled: bool = True
+    timeout_seconds: float = 10
+
+
+class LayoutSettings(BaseModel):
+    toc: bool = True                 # inhoudsopgave bovenaan
+    toc_min_topics: int = 4          # alleen bij minstens zoveel onderwerpen
+    weekly_highlights: int = Field(5, ge=1)  # weekly: zoveel uitgebreid, rest kort
+
+
 class WordPressSettings(BaseModel):
     status: Literal["draft", "publish", "pending", "private"] = "draft"
     category: str | None = None
     tags: list[str] = Field(default_factory=list)
     timeout_seconds: float = 30
+    slug_prefix: str = "ict-nieuws"
+    excerpt: bool = True
+    featured_media: int | None = None   # media-id van de uitgelichte afbeelding
 
 
 class Paths(BaseModel):
@@ -73,9 +89,12 @@ class Settings(BaseModel):
     fetch: FetchSettings = FetchSettings()
     claude: ClaudeSettings = ClaudeSettings()
     grouping: GroupingSettings = GroupingSettings()
+    layout: LayoutSettings = LayoutSettings()
+    linkcheck: LinkCheckSettings = LinkCheckSettings()
     wordpress: WordPressSettings = WordPressSettings()
     keep_english_terms: list[str] = Field(default_factory=list)
     allowed_tags: list[str] = Field(default_factory=list)
+    retention_days: int = Field(30, ge=1)
     paths: Paths = Paths()
     sources: list[Source] = Field(default_factory=list)
 
@@ -86,6 +105,11 @@ class Settings(BaseModel):
     @property
     def current_max_items(self) -> int:
         return self.max_items[self.frequency]
+
+    @property
+    def current_max_security(self) -> int:
+        """Maximaal aantal security-onderwerpen per bericht (minstens 1)."""
+        return max(1, int(self.current_max_items * self.selection.max_security_share))
 
     @property
     def current_candidates(self) -> int:

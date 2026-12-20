@@ -256,3 +256,73 @@ def test_prompt_names_multiple_sources_in_text():
     prompt = (ROOT / "prompts" / "samenvatting.md").read_text(encoding="utf-8")
     assert "meerdere bronnen over een onderwerp" in prompt
     assert "in\n  de samenvatting zelf bij naam" in prompt
+
+
+def _topics(*specs):
+    """specs: (kop, url, security, samenvatting)"""
+    return {
+        "titel": "T", "inleiding": "I", "tags": [],
+        "onderwerpen": [{"kop": k, "samenvatting": sv, "security": sec,
+                         "bronlinks": [{"naam": "A", "url": u}]} for k, u, sec, sv in specs],
+    }
+
+
+def test_schema_requires_security_field():
+    schema = build_schema([])
+    onderwerp = schema["$defs"]["Onderwerp"]
+    assert "security" in onderwerp["required"]
+    assert onderwerp["properties"]["security"]["type"] == "boolean"
+
+
+def test_prompt_mentions_max_security():
+    template = (ROOT / "prompts" / "samenvatting.md").read_text(encoding="utf-8")
+    prompt = build_system_prompt(template, settings())        # daily 8 -> 4
+    assert "hoogstens 4 onderwerpen" in prompt and "security: true" in prompt
+
+
+def test_security_topics_capped():
+    clusters = [Cluster(items=[fi("A", f"t{n}", f"https://a/{n}")]) for n in range(5)]
+    data = _topics(("S1", "https://a/0", True, "x"), ("S2", "https://a/1", True, "x"),
+                   ("S3", "https://a/2", True, "x"), ("O1", "https://a/3", False, "x"),
+                   ("S4", "https://a/4", True, "x"))
+    s = settings(max_items={"daily": 4, "weekly": 12})        # 4 * 0.5 -> max 2 security
+    result = summarize(clusters, s, FakeClient([text_response(json.dumps(data))]))
+    assert [o.kop for o in result.onderwerpen] == ["S1", "S2", "O1"]
+
+
+def test_copied_text_retries_then_drops():
+    bron = ("Microsoft heeft een noodpatch uitgebracht voor een kwetsbaarheid in Exchange Server "
+            "die al actief wordt misbruikt door aanvallers om toegang te krijgen tot mailservers")
+    clusters = [Cluster(items=[FeedItem(source="A", title="Exchange", url="https://a/1",
+                                        published=T, summary=bron)]),
+                Cluster(items=[fi("A", "Ander nieuws", "https://a/2")])]
+    kopie = _topics(("Exchange", "https://a/1", True, bron + "."),
+                    ("Ander", "https://a/2", False, "Eigen woorden."))
+    client = FakeClient([text_response(json.dumps(kopie)), text_response(json.dumps(kopie))])
+    result = summarize(clusters, settings(), client)
+    assert len(client.calls) == 2
+    retry_msg = client.calls[1]["messages"][0]["content"]
+    assert "letterlijk overgenomen" in retry_msg and "eigen woorden" in retry_msg
+    assert [o.kop for o in result.onderwerpen] == ["Ander"]     # tweede keer: weggelaten
+
+
+def test_copied_text_fixed_on_retry():
+    bron = ("Microsoft heeft een noodpatch uitgebracht voor een kwetsbaarheid in Exchange Server "
+            "die al actief wordt misbruikt door aanvallers om toegang te krijgen tot mailservers")
+    clusters = [Cluster(items=[FeedItem(source="A", title="Exchange", url="https://a/1",
+                                        published=T, summary=bron)])]
+    kopie = _topics(("Exchange", "https://a/1", True, bron))
+    eigen = _topics(("Exchange", "https://a/1", True, "Microsoft dicht een misbruikt Exchange-lek."))
+    client = FakeClient([text_response(json.dumps(kopie)), text_response(json.dumps(eigen))])
+    result = summarize(clusters, settings(), client)
+    assert result.onderwerpen[0].samenvatting.startswith("Microsoft dicht")
+
+
+def test_layout_instruction_weekly_vs_daily():
+    template = (ROOT / "prompts" / "samenvatting.md").read_text(encoding="utf-8")
+    daily = build_system_prompt(template, settings())
+    weekly = build_system_prompt(template, settings(frequency="weekly"))
+    assert "2 tot 4 zinnen" in daily and "Verder in het nieuws" not in daily
+    assert "De eerste 5 onderwerpen zijn de hoogtepunten" in weekly
+    assert "Verder in het nieuws" in weekly and "één zin" in weekly
+    assert "{{" not in weekly

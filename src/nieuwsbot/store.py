@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterable
 
@@ -80,10 +80,13 @@ class Store:
 
     # --- runs ---------------------------------------------------------
 
-    def start_run(self, frequency: str, dry_run: bool = False) -> int:
+    def start_run(self, frequency: str, dry_run: bool = False,
+                  started_at: datetime | None = None) -> int:
+        started = (started_at.astimezone(timezone.utc).isoformat(timespec="seconds")
+                   if started_at else _now())
         cur = self.conn.execute(
             "INSERT INTO runs (started_at, frequency, dry_run) VALUES (?, ?, ?)",
-            (_now(), frequency, int(dry_run)),
+            (started, frequency, int(dry_run)),
         )
         self.conn.commit()
         return int(cur.lastrowid)
@@ -111,7 +114,35 @@ class Store:
             self.conn.row_factory = None
         return dict(row) if row else None
 
+    def has_success_on(self, frequency: str, day: date) -> int | None:
+        """Run-id van een geslaagde (niet-dry-run) run op deze lokale dag, anders None."""
+        rows = self.conn.execute(
+            "SELECT id, started_at FROM runs WHERE frequency=? AND status='success' "
+            "AND dry_run=0 ORDER BY id DESC LIMIT 50",
+            (frequency,),
+        )
+        for run_id, started in rows:
+            if datetime.fromisoformat(started).astimezone().date() == day:
+                return int(run_id)
+        return None
+
     # --- urls ---------------------------------------------------------
+
+    def reset(self, frequency: str | None = None) -> int:
+        """Wis het geheugen van verwerkte URL's (één frequentie of alles)."""
+        if frequency is None:
+            cur = self.conn.execute("DELETE FROM processed_urls")
+        else:
+            cur = self.conn.execute("DELETE FROM processed_urls WHERE frequency=?", (frequency,))
+        self.conn.commit()
+        return cur.rowcount
+
+    def prune(self, days: int) -> int:
+        """Verwijder verwerkte URL's ouder dan `days` dagen."""
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
+        cur = self.conn.execute("DELETE FROM processed_urls WHERE processed_at < ?", (cutoff,))
+        self.conn.commit()
+        return cur.rowcount
 
     def known_urls(self, urls: Iterable[str], frequency: str) -> set[str]:
         """URL's die al in een bericht van deze frequentie (daily/weekly) stonden."""

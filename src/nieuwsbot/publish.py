@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import html
 import logging
+import mimetypes
+from datetime import date
+from pathlib import Path
 from dataclasses import dataclass, field
 
 import httpx
@@ -112,9 +115,21 @@ class WordPressClient:
     def tag_id(self, name: str) -> int:
         return self._find_or_create_term("tags", name)
 
+    def upload_media(self, path: Path) -> dict:
+        mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        resp = self._request(
+            "POST", "/media", content=path.read_bytes(),
+            headers={"Content-Type": mime,
+                     "Content-Disposition": f'attachment; filename="{path.name}"'},
+        )
+        if resp.status_code not in (200, 201):
+            raise PublishError(f"Uploaden mislukt: {resp.status_code}{_wp_error(resp)}")
+        return resp.json()
+
     def create_post(self, title: str, content: str, status: str,
-                    categories: list[int], tags: list[int]) -> dict:
-        payload = {"title": title, "content": content, "status": status}
+                    categories: list[int], tags: list[int],
+                    extra: dict | None = None) -> dict:
+        payload = {"title": title, "content": content, "status": status, **(extra or {})}
         if categories:
             payload["categories"] = categories
         if tags:
@@ -172,6 +187,33 @@ def verify_access(
     return prepared
 
 
+FREQ_SLUG = {"daily": "dagelijks", "weekly": "weekoverzicht"}
+
+
+def make_slug(settings: Settings, day: date) -> str:
+    return f"{settings.wordpress.slug_prefix}-{FREQ_SLUG[settings.frequency]}-{day.isoformat()}"
+
+
+def post_extras(summary: Samenvatting, settings: Settings, day: date) -> dict:
+    """Extra velden voor de post: slug, uittreksel en uitgelichte afbeelding."""
+    wp = settings.wordpress
+    extra: dict = {"slug": make_slug(settings, day)}
+    if wp.excerpt:
+        extra["excerpt"] = summary.inleiding
+    if wp.featured_media:
+        extra["featured_media"] = wp.featured_media
+    return extra
+
+
+def upload_media(path: Path, settings: Settings, secrets: Secrets,
+                 transport: httpx.BaseTransport | None = None) -> dict:
+    if not path.is_file():
+        raise PublishError(f"Bestand niet gevonden: {path}")
+    with _client(settings, secrets, transport) as client:
+        media = client.upload_media(path)
+    return {"id": media.get("id"), "url": media.get("source_url")}
+
+
 def merge_tags(config_tags: list[str], claude_tags: list[str]) -> list[str]:
     seen: set[str] = set()
     out: list[str] = []
@@ -190,6 +232,7 @@ def publish(
     secrets: Secrets,
     transport: httpx.BaseTransport | None = None,
     prepared: PreparedTerms | None = None,
+    day: date | None = None,
 ) -> dict:
     """Plaats het bericht; geeft {'id', 'link', 'status'} terug.
 
@@ -208,7 +251,8 @@ def publish(
             known[t.casefold()] if t.casefold() in known else client.tag_id(t)
             for t in merge_tags(wp.tags, summary.tags)
         ]
-        post = client.create_post(summary.titel, content_html, wp.status, categories, tags)
+        extra = post_extras(summary, settings, day or date.today())
+        post = client.create_post(summary.titel, content_html, wp.status, categories, tags, extra)
     result = {"id": post.get("id"), "link": post.get("link"), "status": post.get("status")}
     log.info("Bericht geplaatst: id=%s status=%s %s", result["id"], result["status"], result["link"])
     return result
