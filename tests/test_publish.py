@@ -7,7 +7,7 @@ import pytest
 
 from nieuwsbot.config import ConfigError, Secrets, Settings
 from nieuwsbot.models import Samenvatting
-from nieuwsbot.publish import PublishError, merge_tags, publish, verify_access
+from nieuwsbot.publish import PublishError, PreparedTerms, merge_tags, publish, verify_access
 
 def wp_settings() -> Settings:
     s = Settings()
@@ -30,6 +30,7 @@ class FakeWordPress:
             "tags": [{"id": 11, "name": "ICT"}, {"id": 12, "name": "Security &amp; Privacy"}],
         }
         self.caps = {"edit_posts": True, "publish_posts": True}
+        self.can_create_terms = True
         self.next_id = 100
         self.posts = []
         self.requests = []
@@ -51,6 +52,11 @@ class FakeWordPress:
                 200, json=[t for t in self.terms[path] if q in html.unescape(t["name"]).lower()]
             )
         if path in self.terms and request.method == "POST":
+            if not self.can_create_terms:
+                return httpx.Response(403, json={
+                    "code": "rest_cannot_create",
+                    "message": "Sorry, you are not allowed to create terms in this taxonomy.",
+                })
             name = json.loads(request.content)["name"]
             self.next_id += 1
             self.terms[path].append({"id": self.next_id, "name": name})
@@ -178,3 +184,31 @@ def test_verify_access_missing_capability():
     s.wordpress.status = "publish"
     with pytest.raises(PublishError, match="publish_posts"):
         verify_access(s, SECRETS, transport=httpx.MockTransport(wp.handler))
+
+
+def test_verify_access_prepares_terms():
+    wp = FakeWordPress()
+    prepared = verify_access(wp_settings(), SECRETS, transport=httpx.MockTransport(wp.handler))
+    assert prepared.category_ids == [5]                  # bestaande categorie
+    assert prepared.tag_ids["ict"] == 11                 # bestaande tag
+    assert "nieuws" in prepared.tag_ids                  # aangemaakt
+    assert any(t["name"] == "nieuws" for t in wp.terms["tags"])
+
+
+def test_verify_access_author_cannot_create_category():
+    wp = FakeWordPress()
+    wp.can_create_terms = False
+    s = wp_settings()
+    s.wordpress.category = "Bestaat niet"
+    with pytest.raises(PublishError, match="categorie 'Bestaat niet' niet aanmaken.*Redacteur"):
+        verify_access(s, SECRETS, transport=httpx.MockTransport(wp.handler))
+
+
+def test_publish_with_prepared_skips_config_lookups():
+    wp = FakeWordPress()
+    prepared = PreparedTerms(category_ids=[5], tag_ids={"ict": 11, "nieuws": 50})
+    publish(summary(tags=("ict",)), "<p/>", wp_settings(), SECRETS,
+            transport=httpx.MockTransport(wp.handler), prepared=prepared)
+    assert [r.method for r in wp.requests] == ["POST"]   # alleen de post zelf
+    assert wp.posts[0]["categories"] == [5]
+    assert wp.posts[0]["tags"] == [11, 50]

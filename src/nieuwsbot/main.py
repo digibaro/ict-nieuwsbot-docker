@@ -36,9 +36,11 @@ def run(
         run_id = store.start_run(settings.frequency, dry_run)
         log.info("Run %d gestart (%s%s)", run_id, settings.frequency, ", dry-run" if dry_run else "")
         try:
+            prepared = None
             if not dry_run:
-                # Vóór ophalen en de (betaalde) Claude-call: kan de bot wel posten?
-                publish.verify_access(settings, secrets, transport=wp_transport)
+                # Vóór ophalen en de (betaalde) Claude-call: kan de bot wel posten,
+                # en bestaan categorie en vaste tags (of mogen ze worden aangemaakt)?
+                prepared = publish.verify_access(settings, secrets, transport=wp_transport)
             items = fetch.fetch_all(settings, client=feed_client, now=now)
             known = store.known_urls(i.url for i in items)
             clusters = select.select_items(items, known, settings)
@@ -54,15 +56,19 @@ def run(
             body = render.render_html(result)
 
             if dry_run:
-                out_dir = settings.paths.output
-                out_dir.mkdir(parents=True, exist_ok=True)
-                out = out_dir / f"{now:%Y-%m-%d}-{settings.frequency}.html"
-                out.write_text(render.render_document(result), encoding="utf-8")
+                out = _save_html(result, settings, now)
                 log.info("Dry-run: HTML geschreven naar %s (niets gepost)", out)
                 store.finish_run(run_id, "dry_run", item_count=len(result.onderwerpen))
                 return {"run_id": run_id, "status": "dry_run", "output": str(out)}
 
-            post = publish.publish(result, body, settings, secrets, transport=wp_transport)
+            try:
+                post = publish.publish(result, body, settings, secrets,
+                                       transport=wp_transport, prepared=prepared)
+            except Exception:
+                # De samenvatting is betaald: bewaren zodat hij niet verloren gaat.
+                out = _save_html(result, settings, now, suffix="-niet-gepubliceerd")
+                log.warning("Publiceren mislukt; HTML bewaard in %s", out)
+                raise
             # Pas na geslaagde publicatie als verwerkt markeren.
             store.mark_processed(((i.url, i.title) for c in clusters for i in c.items), run_id)
             store.finish_run(
@@ -72,6 +78,14 @@ def run(
         except Exception as exc:
             store.finish_run(run_id, "failed", error=f"{type(exc).__name__}: {exc}")
             raise
+
+
+def _save_html(result, settings: Settings, now: datetime, suffix: str = "") -> Path:
+    out_dir = settings.paths.output
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out = out_dir / f"{now:%Y-%m-%d}-{settings.frequency}{suffix}.html"
+    out.write_text(render.render_document(result), encoding="utf-8")
+    return out
 
 
 def build_parser() -> argparse.ArgumentParser:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import logging
+from dataclasses import dataclass, field
 
 import httpx
 
@@ -15,6 +16,14 @@ log = logging.getLogger(__name__)
 
 class PublishError(Exception):
     """WordPress weigerde of was onbereikbaar."""
+
+
+@dataclass
+class PreparedTerms:
+    """Vooraf opgezochte/aangemaakte categorie en vaste tags uit de config."""
+
+    category_ids: list[int] = field(default_factory=list)
+    tag_ids: dict[str, int] = field(default_factory=dict)  # casefold(naam) -> id
 
 
 class WordPressClient:
@@ -37,12 +46,13 @@ class WordPressClient:
     def __exit__(self, *exc) -> None:
         self.close()
 
-    def _request(self, method: str, path: str, **kw) -> httpx.Response:
+    def _request(self, method: str, path: str, *, auth_errors: bool = True,
+                 **kw) -> httpx.Response:
         try:
             resp = self.http.request(method, path, **kw)
         except httpx.HTTPError as exc:
             raise PublishError(f"WordPress onbereikbaar ({method} {path}): {exc}") from exc
-        if resp.status_code in (401, 403):
+        if auth_errors and resp.status_code in (401, 403):
             raise PublishError(
                 f"WordPress weigert toegang ({resp.status_code}{_wp_error(resp)}) bij "
                 f"{method} {path}: controleer WP_USER en WP_APP_PASSWORD (een "
@@ -75,7 +85,16 @@ class WordPressClient:
             if html.unescape(term.get("name", "")).casefold() == name.casefold():
                 return int(term["id"])
 
-        resp = self._request("POST", f"/{taxonomy}", json={"name": name})
+        resp = self._request("POST", f"/{taxonomy}", json={"name": name}, auth_errors=False)
+        if resp.status_code == 403:
+            label = "categorie" if taxonomy == "categories" else "tag"
+            raise PublishError(
+                f"WordPress-gebruiker mag {label} '{name}' niet aanmaken"
+                f"{_wp_error(resp)}. Maak '{name}' handmatig aan in WordPress, of geef "
+                "de gebruiker de rol Redacteur."
+            )
+        if resp.status_code == 401:
+            raise PublishError(f"WordPress weigert toegang (401{_wp_error(resp)})")
         if resp.status_code in (200, 201):
             log.info("%s '%s' aangemaakt", taxonomy, name)
             return int(resp.json()["id"])
@@ -135,11 +154,22 @@ def _client(settings: Settings, secrets: Secrets,
 
 def verify_access(
     settings: Settings, secrets: Secrets, transport: httpx.BaseTransport | None = None
-) -> None:
-    """Controleer vooraf of de bot kan inloggen en mag plaatsen."""
+) -> PreparedTerms:
+    """Controleer vooraf inlog en rechten, en regel de categorie en vaste tags.
+
+    Gebeurt vóór de Claude-call, zodat een rechtenprobleem geen tokens kost.
+    """
+    wp = settings.wordpress
     with _client(settings, secrets, transport) as client:
-        user = client.check_access(settings.wordpress.status)
-    log.info("WordPress-inlog in orde (gebruiker %s)", user)
+        user = client.check_access(wp.status)
+        log.info("WordPress-inlog in orde (gebruiker %s)", user)
+        prepared = PreparedTerms()
+        if wp.category:
+            prepared.category_ids.append(client.category_id(wp.category))
+        for tag in merge_tags(wp.tags, []):
+            prepared.tag_ids[tag.casefold()] = client.tag_id(tag)
+    log.info("Categorie en %d vaste tag(s) gereed", len(prepared.tag_ids))
+    return prepared
 
 
 def merge_tags(config_tags: list[str], claude_tags: list[str]) -> list[str]:
@@ -159,12 +189,25 @@ def publish(
     settings: Settings,
     secrets: Secrets,
     transport: httpx.BaseTransport | None = None,
+    prepared: PreparedTerms | None = None,
 ) -> dict:
-    """Plaats het bericht; geeft {'id', 'link', 'status'} terug."""
+    """Plaats het bericht; geeft {'id', 'link', 'status'} terug.
+
+    Met `prepared` (uit verify_access) worden categorie en vaste tags niet
+    opnieuw opgezocht; alleen de tags van Claude.
+    """
     wp = settings.wordpress
     with _client(settings, secrets, transport) as client:
-        categories = [client.category_id(wp.category)] if wp.category else []
-        tags = [client.tag_id(t) for t in merge_tags(wp.tags, summary.tags)]
+        if prepared is None:
+            categories = [client.category_id(wp.category)] if wp.category else []
+            known: dict[str, int] = {}
+        else:
+            categories = list(prepared.category_ids)
+            known = prepared.tag_ids
+        tags = [
+            known[t.casefold()] if t.casefold() in known else client.tag_id(t)
+            for t in merge_tags(wp.tags, summary.tags)
+        ]
         post = client.create_post(summary.titel, content_html, wp.status, categories, tags)
     result = {"id": post.get("id"), "link": post.get("link"), "status": post.get("status")}
     log.info("Bericht geplaatst: id=%s status=%s %s", result["id"], result["status"], result["link"])

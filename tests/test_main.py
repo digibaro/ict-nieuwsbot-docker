@@ -66,10 +66,11 @@ def feed_client(fixtures_dir):
 
 
 class FakeWP:
-    def __init__(self, fail_posts=False, bad_auth=False):
+    def __init__(self, fail_posts=False, bad_auth=False, forbid_terms=False):
         self.posts = []
         self.fail_posts = fail_posts
         self.bad_auth = bad_auth
+        self.forbid_terms = forbid_terms
 
     def handler(self, request):
         if self.bad_auth:
@@ -83,6 +84,8 @@ class FakeWP:
             return httpx.Response(201, json={"id": 321, "status": "draft", "link": "https://wp/?p=321"})
         if request.method == "GET":
             return httpx.Response(200, json=[])
+        if self.forbid_terms:
+            return httpx.Response(403, json={"code": "rest_cannot_create", "message": "Nee"})
         return httpx.Response(201, json={"id": 7})
 
 
@@ -163,6 +166,26 @@ def test_bad_wp_login_stops_before_claude(settings, fixtures_dir):
     assert fetched == []           # feeds niet eens opgehaald
     with Store(settings.paths.database) as s:
         assert s.get_run(1)["status"] == "failed"
+
+
+def test_missing_term_rights_stop_before_claude(settings, fixtures_dir):
+    settings.wordpress.category = "ICT-nieuws"
+    claude, wp = SmartFakeClaude(), FakeWP(forbid_terms=True)
+    with pytest.raises(Exception, match="niet aanmaken"):
+        run(settings, SECRETS, anthropic_client=claude,
+            feed_client=feed_client(fixtures_dir),
+            wp_transport=httpx.MockTransport(wp.handler), now=NOW)
+    assert claude.calls == []
+
+
+def test_publish_failure_saves_html(settings, fixtures_dir):
+    with pytest.raises(Exception):
+        run(settings, SECRETS, anthropic_client=SmartFakeClaude(),
+            feed_client=feed_client(fixtures_dir),
+            wp_transport=httpx.MockTransport(FakeWP(fail_posts=True).handler), now=NOW)
+    out = settings.paths.output / "2026-12-20-daily-niet-gepubliceerd.html"
+    assert out.exists()
+    assert "<h2>" in out.read_text(encoding="utf-8")
 
 
 # --- CLI -----------------------------------------------------------------
