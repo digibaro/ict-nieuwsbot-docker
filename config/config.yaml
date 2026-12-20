@@ -32,7 +32,7 @@ claude:
   fallbacks: true
 
 wordpress:
-  status: draft          # draft | publish | pending | private
+  status: publish        # draft | publish | pending | private
   category: ICT-nieuws
   tags:
     - ICT

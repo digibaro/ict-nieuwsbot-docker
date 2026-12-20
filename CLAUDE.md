@@ -53,7 +53,9 @@ betekent vrije tags.
 - Tests gebruiken opgenomen voorbeeldfeeds (`tests/fixtures/`) en een
   gemockte Claude- en WordPress-API. **Tests doen nooit echte netwerkcalls**
   (afgedwongen in `tests/conftest.py`).
-- Standaard WordPress-status: `draft`.
+- Standaard WordPress-status: `publish` (in `config/config.yaml`); berichten
+  verschijnen direct op de site. Ontbreekt de instelling, dan valt de code
+  terug op `draft`. Voor controle vooraf: `wordpress.status: draft`.
 - **Nooit sleutels loggen of committen.** Geheimen als `SecretStr`; de
   logfilter maskeert ze.
 
@@ -70,7 +72,7 @@ python3 -m venv .venv
 ```bash
 cp .env.example .env          # en invullen
 .venv/bin/nieuwsbot run --dry-run              # HTML naar output/, niets gepost
-.venv/bin/nieuwsbot run --frequency weekly     # echt posten (als draft)
+.venv/bin/nieuwsbot run --frequency weekly     # echt posten (direct gepubliceerd)
 ```
 
 Cron-voorbeeld (dagelijks 07:00):

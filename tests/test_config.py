@@ -10,8 +10,14 @@ def test_load_settings_defaults(config_dir):
     s = load_settings(config_dir)
     assert s.frequency == "daily"
     assert s.current_lookback_hours == 24
-    assert s.wordpress.status == "draft"
+    assert s.wordpress.status == "publish"          # standaard in config.yaml
     assert s.sources and all(src.url for src in s.sources)
+
+
+def test_status_fallback_is_draft():
+    """Zonder instelling in config.yaml valt de code terug op draft."""
+    from nieuwsbot.config import Settings
+    assert Settings().wordpress.status == "draft"
 
 
 def test_frequency_override(config_dir):
