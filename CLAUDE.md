@@ -118,6 +118,19 @@ docker run --rm --env-file .env \
   `0 7 * * * docker run --rm --env-file /pad/.env -v nieuwsbot-data:/app/data -v nieuwsbot-logs:/app/logs ict-nieuwsbot run --frequency daily`
 - Bestaand geheugen meenemen: `docker run --rm -v nieuwsbot-data:/app/data -v "$PWD/data":/src alpine cp /src/nieuwsbot.db /app/data/`
 
+Met Docker Compose (`docker-compose.yml`): twee eenmalige taken `daily` en
+`weekly` onder profiel `jobs` (dus `docker compose up` start niets). Zelfde
+volumes als hierboven; `./config` en `./prompts` worden read-only gekoppeld.
+
+```bash
+docker compose build daily
+docker compose run --rm daily                                   # echt posten
+docker compose run --rm daily run --frequency daily --dry-run   # proef
+# cron op de host:
+0 7 * * *  cd /pad/naar/ict-nieuwsbot && docker compose run --rm -T daily
+0 8 * * 1  cd /pad/naar/ict-nieuwsbot && docker compose run --rm -T weekly
+```
+
 `requirements.lock` bijwerken (na `pip install -U` en groene tests in `.venv`):
 
 ```bash

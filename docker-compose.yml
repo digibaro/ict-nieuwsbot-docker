@@ -1,0 +1,51 @@
+# ict-nieuwsbot met Docker Compose: twee eenmalige taken, daily en weekly.
+#
+# Compose plant zelf niets: start de taken met cron op de host, bijv.
+#   0 7 * * *   cd /pad/naar/ict-nieuwsbot && docker compose run --rm -T daily
+#   0 8 * * 1   cd /pad/naar/ict-nieuwsbot && docker compose run --rm -T weekly
+#
+# Handmatig:
+#   docker compose build daily                                       # (de)bouwt de image voor beide taken
+#   docker compose run --rm daily                                   # echt posten
+#   docker compose run --rm daily run --frequency daily --dry-run   # proef, niets posten
+#   docker compose run --rm weekly run --frequency weekly --force   # nog een weekly vandaag
+#   docker compose run --rm daily reset --frequency daily           # geheugen wissen
+#
+# Beide taken staan onder het profiel "jobs", zodat "docker compose up" niet per
+# ongeluk direct een dag- én weekoverzicht publiceert.
+
+name: ict-nieuwsbot
+
+x-nieuwsbot: &nieuwsbot
+  build: .
+  image: ict-nieuwsbot:latest
+  profiles: ["jobs"]
+  restart: "no"
+  # Geheimen alleen uit .env (staat in .gitignore en .dockerignore).
+  env_file: .env
+  volumes:
+    - data:/app/data          # geheugen, runs en één-bericht-per-dag-controle
+    - logs:/app/logs
+    - output:/app/output      # dry-runs en niet-gepubliceerde berichten
+    # Config en prompts aanpassen zonder opnieuw te bouwen:
+    - ./config:/app/config:ro
+    - ./prompts:/app/prompts:ro
+
+services:
+  daily:
+    <<: *nieuwsbot
+    command: ["run", "--frequency", "daily"]
+
+  weekly:
+    <<: *nieuwsbot
+    command: ["run", "--frequency", "weekly"]
+
+# Vaste namen, gelijk aan de "docker run"-voorbeelden in CLAUDE.md, zodat beide
+# manieren hetzelfde geheugen gebruiken.
+volumes:
+  data:
+    name: nieuwsbot-data
+  logs:
+    name: nieuwsbot-logs
+  output:
+    name: nieuwsbot-output
