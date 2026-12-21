@@ -1,0 +1,22 @@
+# Geheimen nooit in de image
+.env
+.env.*
+*.swp
+*.swo
+*~
+
+# Lokale data en build-resten
+.venv/
+.git/
+data/
+logs/
+output/
+build/
+dist/
+*.egg-info/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Niet nodig om te draaien
+tests/

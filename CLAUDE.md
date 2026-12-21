@@ -98,3 +98,30 @@ Cron-voorbeeld (dagelijks 07:00):
 ```
 0 7 * * * cd /pad/naar/ict-nieuwsbot && .venv/bin/nieuwsbot run >> logs/cron.log 2>&1
 ```
+
+## Docker
+
+Image: `python:3.14-slim`, ~175 MB, draait als gebruiker `bot`, `TZ=Europe/Amsterdam`.
+Afhankelijkheden vast in `requirements.lock` (exact geteste versies).
+
+```bash
+docker build -t ict-nieuwsbot .
+docker run --rm --env-file .env \
+  -v nieuwsbot-data:/app/data -v nieuwsbot-logs:/app/logs \
+  ict-nieuwsbot run --frequency daily            # of: run --dry-run, reset ..., --help
+```
+
+- Geheimen alleen via `--env-file`; `.env` staat in `.dockerignore`.
+- `data/` (geheugen, runs, één-post-per-dag-controle) **moet** een volume zijn.
+- Config wijzigen zonder rebuild: `-v ./config:/app/config:ro`.
+- Planning met cron op de host, bijv.:
+  `0 7 * * * docker run --rm --env-file /pad/.env -v nieuwsbot-data:/app/data -v nieuwsbot-logs:/app/logs ict-nieuwsbot run --frequency daily`
+- Bestaand geheugen meenemen: `docker run --rm -v nieuwsbot-data:/app/data -v "$PWD/data":/src alpine cp /src/nieuwsbot.db /app/data/`
+
+`requirements.lock` bijwerken (na `pip install -U` en groene tests in `.venv`):
+
+```bash
+.venv/bin/pip freeze --exclude-editable | grep -v '^ict-nieuwsbot' > /tmp/tested.txt
+python3 -m venv /tmp/lock && /tmp/lock/bin/pip install . -c /tmp/tested.txt
+/tmp/lock/bin/pip freeze | grep -v '^ict-nieuwsbot'   # -> requirements.lock (kop behouden)
+```
