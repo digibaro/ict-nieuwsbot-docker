@@ -52,8 +52,8 @@ Bleeping Computer en The Hacker News. Toevoegen of wegen in
 ## Installeren
 
 ```bash
-git clone https://github.com/digibaro/ict-nieuwsbot.git
-cd ict-nieuwsbot
+git clone https://github.com/digibaro/ict-nieuwsbot-docker.git
+cd ict-nieuwsbot-docker
 cp .env.example .env      # vul ANTHROPIC_API_KEY, WP_URL, WP_USER, WP_APP_PASSWORD in
 ```
 
